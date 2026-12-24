@@ -1,7 +1,7 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
-$script:VersionIDS = '0.4.0'
+$script:VersionIDS = '0.5.0'
 $script:Icono = 'Beiton IDS - icono'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'
@@ -24,6 +24,7 @@ function Get-Rutas {
         Estado       = Join-Path $script:RutaBase 'estado.json'
         Ejecutable   = Join-Path $motor 'DigitalRuby.IPBan.exe'
         Config       = Join-Path $motor 'ipban.config'
+        ConfigFabrica = Join-Path $script:RutaBase 'ipban-fabrica.config'
         Ajustes      = Join-Path $motor 'ipban.override.config'
         Registro     = Join-Path $motor 'logfile.txt'
         BaseDatos    = Join-Path $motor 'ipban.sqlite'
@@ -245,14 +246,21 @@ function Assert-RedesCubren($Redes, [string]$MiDireccion) {
 
 # ---------- Configuración de IPBan ----------
 
-function New-AjustesIPBan([string]$RegexSeguras, [int]$MinutosBloqueo, [int]$Intentos) {
-    $duracion = [TimeSpan]::FromMinutes($MinutosBloqueo)
+function ConvertTo-Duracion([int]$Minutos) { $d = [TimeSpan]::FromMinutes($Minutos); '{0:00}:{1:00}:{2:00}:00' -f $d.Days, $d.Hours, $d.Minutes }
+
+# HorasFuerte es el segundo bloqueo, para quien vuelve a fallar: 0 = no hay, -1 = para siempre.
+function New-AjustesIPBan([string]$RegexSeguras, [int]$MinutosBloqueo, [int]$Intentos, [int]$HorasFuerte = 0, [bool]$AlPrimerFallo = $false) {
+    $tiempos = ConvertTo-Duracion $MinutosBloqueo
+    if ($HorasFuerte -gt 0) { $tiempos += ',' + (ConvertTo-Duracion (60 * $HorasFuerte)) }
+    elseif ($HorasFuerte -lt 0) { $tiempos += ',00:00:00:00' }      # IPBan entiende cero como lo más que se puede: 27 años
     $ajustes = [ordered]@{
         FirewallRulePrefix                = $script:Prefijo
         WhitelistRegex                    = $RegexSeguras
         Whitelist                         = ''       # vacía a propósito: crea una regla que abre todos los puertos
         FailedLoginAttemptsBeforeBan      = "$Intentos"
-        BanTime                           = '{0:00}:{1:00}:{2:00}:00' -f $duracion.Days, $duracion.Hours, $duracion.Minutes
+        BanTime                           = $tiempos
+        # Con «true» hay que juntar otra vez los intentos; con «false» basta un fallo después del primer bloqueo.
+        ResetFailedLoginCountForUnbannedIPAddresses = "$($HorasFuerte -ne 0 -and -not $AlPrimerFallo)".ToLower()
         ExpireTime                        = '01:00:00:00'
         ClearBannedIPAddressesOnRestart   = 'false'
         ProcessInternalIPAddresses        = 'false'  # segunda protección: las redes privadas no se bloquean
@@ -293,17 +301,85 @@ function Read-AjustesIPBan([string]$Ruta) {
     $ajustes
 }
 
+function Assert-Ajustes([int]$MinutosBloqueo, [int]$Intentos, [int]$HorasFuerte) {
+    if ($MinutosBloqueo -lt 1 -or $MinutosBloqueo -gt 43200) { throw 'El bloqueo dura de 1 a 43200 minutos (30 días).' }
+    if ($Intentos -lt 3 -or $Intentos -gt 50) { throw 'Los intentos van de 3 a 50.' }
+    if ($HorasFuerte -lt -1 -or $HorasFuerte -gt 8760) { throw 'El bloqueo a quien insiste dura de 1 a 8760 horas (un año), o para siempre.' }
+    if ($HorasFuerte -gt 0 -and 60 * $HorasFuerte -le $MinutosBloqueo) { throw 'El bloqueo a quien insiste debe durar más que el primero.' }
+}
+
+# ---------- Servicios que se vigilan ----------
+# IPBan los trae en ipban.config. Se apagan quitando su parte de ese archivo, y se guarda el original para volver a ponerla.
+
+$script:Servicios = [ordered]@{
+    RDP = 'Escritorio remoto e inicios de sesión de Windows'; MSSQL = 'SQL Server'; RRAS = 'VPN de Windows (RRAS)'; RDWeb = 'Acceso web a Escritorio remoto (RD Web)'
+    MSExchange = 'Correo Exchange'; SmarterMail = 'Correo SmarterMail'; MailEnable = 'Correo MailEnable'; MySQL = 'MySQL y MariaDB'; PostgreSQL = 'PostgreSQL'
+    phpMyAdmin = 'phpMyAdmin'; Apache = 'Sitio web en Apache'; SSH = 'SSH'; VNC = 'VNC'; SVN = 'Subversion (SVN)'
+}
+
+function Read-XmlIPBan([string]$Ruta) {
+    $xml = New-Object Xml.XmlDocument
+    $xml.PreserveWhitespace = $true
+    $xml.LoadXml([IO.File]::ReadAllText($Ruta))
+    $xml
+}
+
+function Get-NodosServicio($Xml, [string]$Servicio) {
+    , @($Xml.SelectNodes("/configuration/ExpressionsToBlock/Groups/Group[normalize-space(Source)='$Servicio'] | /configuration/LogFilesToParse/LogFiles/LogFile[normalize-space(Source)='$Servicio']"))
+}
+
+function Get-ServiciosIDS {
+    # Intentos 0 = los generales. Solo salen los que trae este IPBan.
+    $r = Get-Rutas
+    $actual = Read-XmlIPBan $r.Config
+    $fabrica = if (Test-Path -LiteralPath $r.ConfigFabrica) { Read-XmlIPBan $r.ConfigFabrica } else { $actual }
+    foreach ($s in $script:Servicios.Keys) {
+        if (-not (Get-NodosServicio $fabrica $s).Count) { continue }
+        $nodos = Get-NodosServicio $actual $s
+        $intentos = 0
+        if ($nodos.Count) { $n = $nodos[0].SelectSingleNode('FailedLoginThreshold'); if ($n) { $intentos = [int]$n.InnerText } }
+        [pscustomobject]@{ Servicio = $s; Nombre = $script:Servicios[$s]; Vigila = [bool]$nodos.Count; Intentos = $intentos }
+    }
+}
+
+function New-ConfigServicios([string]$Fabrica, $Lista) {
+    $xml = Read-XmlIPBan $Fabrica
+    foreach ($s in $Lista) {
+        foreach ($nodo in (Get-NodosServicio $xml $s.Servicio)) {
+            if (-not $s.Vigila) { [void]$nodo.ParentNode.RemoveChild($nodo); continue }
+            $tope = $nodo.SelectSingleNode('FailedLoginThreshold')
+            if (-not $tope) { $tope = $nodo.AppendChild($xml.CreateElement('FailedLoginThreshold')) }
+            $tope.InnerText = "$($s.Intentos)"
+        }
+    }
+    $xml.OuterXml
+}
+
+function ConvertFrom-ListaServicios([string[]]$Textos) {
+    # Del panel llega «RDP|True|5»: servicio, si se vigila y sus intentos.
+    foreach ($t in $Textos) {
+        $p = $t -split '\|'
+        if ($p.Count -ne 3 -or -not $script:Servicios.Contains($p[0]) -or $p[1] -notin 'True', 'False' -or $p[2] -notmatch '^\d{1,2}\z') { throw "No se entiende el servicio '$t'." }
+        $n = [int]$p[2]
+        if ($n -ne 0 -and ($n -lt 3 -or $n -gt 50)) { throw "$($script:Servicios[$p[0]]): los intentos van de 3 a 50." }
+        [pscustomobject]@{ Servicio = $p[0]; Vigila = $p[1] -eq 'True'; Intentos = $n }
+    }
+}
+
 # ---------- Consultas ----------
 
 function Get-AjustesActuales {
-    # Lo que está puesto ahora. Si no se puede leer, lo de fábrica: observar, 60 minutos y 5 intentos.
-    $actual = [pscustomobject]@{ Observando = $true; Minutos = 60; Intentos = 5 }
+    # Lo que está puesto ahora. Si no se puede leer, lo de fábrica: observar, 60 minutos, 5 intentos y 24 horas a quien insiste.
+    $actual = [pscustomobject]@{ Observando = $true; Minutos = 60; Intentos = 5; HorasFuerte = 24; AlPrimerFallo = $false }
     try {
         $a = Read-AjustesIPBan (Get-Rutas).Ajustes
-        $d = $a['BanTime'] -split ':'
-        $minutos = 1440 * [int]$d[0] + 60 * [int]$d[1] + [int]$d[2]
+        $minutos, $segundo = @($a['BanTime'] -split ',' | ForEach-Object { $d = $_ -split ':'; 1440 * [int]$d[0] + 60 * [int]$d[1] + [int]$d[2] })
         $intentos = [int]$a['FailedLoginAttemptsBeforeBan']
-        if ($minutos -ge 1 -and $intentos -ge 3) { $actual.Minutos = $minutos; $actual.Intentos = $intentos }
+        if ($minutos -ge 1 -and $intentos -ge 3) {
+            $actual.Minutos = $minutos; $actual.Intentos = $intentos
+            $actual.HorasFuerte = $(if ($null -eq $segundo) { 0 } elseif ($segundo -eq 0) { -1 } else { [int]($segundo / 60) })
+            $actual.AlPrimerFallo = $actual.HorasFuerte -ne 0 -and $a['ResetFailedLoginCountForUnbannedIPAddresses'] -eq 'false'
+        }
         $actual.Observando = $a['WhitelistRegex'] -eq $script:RegexObservar
     } catch { }
     $actual
@@ -326,12 +402,32 @@ function Get-PanelIDS {
         Problemas  = [string[]]@($estado.Problemas)
         Minutos    = $ajustes.Minutos
         Intentos   = $ajustes.Intentos
+        HorasFuerte = $ajustes.HorasFuerte
+        AlPrimerFallo = $ajustes.AlPrimerFallo
+        Servicios  = [string[]]@(Get-ServiciosIDS | ForEach-Object { "$($_.Servicio)|$($_.Vigila)|$($_.Intentos)|$($_.Nombre)" })
         Redes      = $(if (Test-Path -LiteralPath $r.Redes) { [IO.File]::ReadAllText($r.Redes) })
         Sesion     = (Get-SisMiSesion).Tipo
         AvisosVistos = $(if (Test-Path -LiteralPath $r.Avisos) { [IO.File]::ReadAllText($r.Avisos).Trim() })
         Motor      = $r.Motor
         BaseDatos  = $r.BaseDatos
     }
+}
+
+function Get-ConsejosIDS {
+    # Lo que conviene mejorar en este equipo. Solo lee y no sale nada de aquí; cada consejo es título, texto y la página donde se cambia.
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    $a = Get-AjustesActuales
+    $s = Get-SisSeguridad
+    $consejos = @()
+    if ($a.Observando) { $consejos += "Activa el bloqueo`nHoy solo se anotan los intentos y no se detiene a nadie. Revisa antes las redes seguras.`nAjustes" }
+    elseif ($a.HorasFuerte -eq 0) { $consejos += "Bloquea más tiempo a quien insiste`nHoy todos los bloqueos duran lo mismo, y quien ataca vuelve a probar cuando termina.`nAjustes" }
+    $apagados = @(Get-ServiciosIDS | Where-Object { -not $_.Vigila })
+    if ($s.EscritorioRemoto -ne $false -and $apagados.Servicio -contains 'RDP') { $consejos += "Vuelve a vigilar los inicios de sesión de Windows`nEstá apagado, y es lo que más se ataca: por ahí entra Escritorio remoto.`nServicios" }
+    if ($s.EscritorioRemoto -and $s.ExigeNLA -eq $false) { $consejos += "Pide autenticación a nivel de red en Escritorio remoto`nSin ella, cualquiera llega a la pantalla de entrada antes de identificarse. Se activa en Configuración de Windows, Sistema, Escritorio remoto.`n" }
+    if ($s.Smb1) { $consejos += "Apaga SMB 1`nEs la versión vieja para compartir carpetas y la usan los virus que se propagan solos. Antes revisa que ningún equipo o escáner viejo la necesite.`n" }
+    if ($s.AdministradorActivo) { $consejos += "Usa otra cuenta en lugar de Administrador`nLa cuenta que trae Windows está activa y es el primer nombre que prueban. Crea otra cuenta de administrador, comprueba que entra y luego desactiva esta.`n" }
+    $sinDato = @(@{ ExigeNLA = 'Escritorio remoto'; Smb1 = 'SMB 1'; AdministradorActivo = 'la cuenta Administrador' }.GetEnumerator() | Where-Object { $null -eq $s.($_.Key) } | ForEach-Object { $_.Value })
+    [pscustomobject]@{ Consejos = [string[]]$consejos; SinDato = $sinDato -join ', ' }
 }
 
 function Get-ReglasPropias { Get-SisReglas | Where-Object { $_.Nombre -like "$script:Prefijo*" -and $_.Grupo -eq $script:GrupoIPBan } }
@@ -513,7 +609,7 @@ function Install-IDS {
         Expand-Archive -LiteralPath $Zip -DestinationPath $r.Motor
         foreach ($archivo in $r.Ejecutable, $r.Config) { if (-not (Test-Path -LiteralPath $archivo)) { throw "El archivo de IPBan no trae $(Split-Path $archivo -Leaf)." } }
         Copy-Item -LiteralPath (Join-Path $Paquete 'nlog.config') -Destination $r.Motor -Force
-        Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $script:RegexObservar 60 5)
+        Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $script:RegexObservar 60 5 24 $false)
 
         if ($auditoriaNueva -ne $auditoriaAntes) { Set-SisAuditoria $script:AuditoriaInicio $auditoriaNueva }
         New-SisServicio $script:Nombre $r.Ejecutable (Join-Path $r.Motor 'extraido')
@@ -533,32 +629,49 @@ function Enable-Bloqueo {
     param([int]$MinutosBloqueo = 60, [int]$Intentos = 5, [switch]$Confirmo, [string]$MiDireccion)
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
-    if ($MinutosBloqueo -lt 1 -or $MinutosBloqueo -gt 43200) { throw 'El bloqueo dura de 1 a 43200 minutos (30 días).' }
-    if ($Intentos -lt 3 -or $Intentos -gt 50) { throw 'Los intentos van de 3 a 50.' }
+    $actual = Get-AjustesActuales      # lo de quien insiste se queda como esté
+    Assert-Ajustes $MinutosBloqueo $Intentos $actual.HorasFuerte
     $servicio = Get-SisServicio $script:Nombre
     if (-not $servicio -or $servicio.Estado -ne 'Running') { throw 'El servicio no está corriendo. Corre revisar.ps1.' }
     $r = Get-Rutas
     $lista = Read-RedesSeguras $r.Redes
     Assert-RedesCubren $lista $MiDireccion
     if (-not $Confirmo) { throw ("Estas redes nunca se bloquearán:`n  " + ($lista.Texto -join "`n  ") + "`nSi están todas, repite con -Confirmo.") }
-    Write-TextoSeguro $r.Ajustes (New-AjustesIPBan (Get-RegexRedes $lista) $MinutosBloqueo $Intentos)
+    Write-TextoSeguro $r.Ajustes (New-AjustesIPBan (Get-RegexRedes $lista) $MinutosBloqueo $Intentos $actual.HorasFuerte $actual.AlPrimerFallo)
 }
 
-function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$MinutosBloqueo, [int]$Intentos, [string]$MiDireccion) {
-    # Lo que guarda el panel. Primero se revisa todo; si algo está mal no cambia nada.
+function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$MinutosBloqueo, [int]$Intentos, [string]$MiDireccion, [int]$HorasFuerte = 0, [bool]$AlPrimerFallo = $false, [string[]]$Servicios) {
+    # Lo que guarda el panel. Primero se revisa todo; si algo está mal no cambia nada. Sin -Servicios, esos no se tocan.
     if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
     if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
-    if ($MinutosBloqueo -lt 1 -or $MinutosBloqueo -gt 43200) { throw 'El bloqueo dura de 1 a 43200 minutos (30 días).' }
-    if ($Intentos -lt 3 -or $Intentos -gt 50) { throw 'Los intentos van de 3 a 50.' }
+    Assert-Ajustes $MinutosBloqueo $Intentos $HorasFuerte
     $lista = ConvertFrom-ListaRedes $TextoRedes
     Assert-RedesCubren $lista $MiDireccion
-    if ($Bloquear) {
-        $servicio = Get-SisServicio $script:Nombre
-        if (-not $servicio -or $servicio.Estado -ne 'Running') { throw 'El servicio está apagado. Enciéndelo en Inicio antes de activar el bloqueo.' }
-    }
+    $pedidos = @(ConvertFrom-ListaServicios $Servicios)
+    $servicio = Get-SisServicio $script:Nombre
+    $corriendo = [bool]($servicio -and $servicio.Estado -eq 'Running')
+    if ($Bloquear -and -not $corriendo) { throw 'El servicio está apagado. Enciéndelo en Inicio antes de activar el bloqueo.' }
     $r = Get-Rutas
-    Write-TextoSeguro $r.Redes $TextoRedes
-    Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $(if ($Bloquear) { Get-RegexRedes $lista } else { $script:RegexObservar }) $MinutosBloqueo $Intentos)
+    $antes = @{}
+    if ($pedidos) { Get-ServiciosIDS | ForEach-Object { $antes[$_.Servicio] = "$($_.Vigila)|$($_.Intentos)" } }
+    $cambian = @($pedidos | Where-Object { $antes[$_.Servicio] -ne "$($_.Vigila)|$(if ($_.Vigila) { $_.Intentos } else { 0 })" }).Count -gt 0
+    $ajustes = New-AjustesIPBan $(if ($Bloquear) { Get-RegexRedes $lista } else { $script:RegexObservar }) $MinutosBloqueo $Intentos $HorasFuerte $AlPrimerFallo
+
+    if (-not $cambian) {
+        Write-TextoSeguro $r.Redes $TextoRedes
+        Write-TextoSeguro $r.Ajustes $ajustes
+        return
+    }
+    # ipban.config nunca se cambia con IPBan corriendo: si ve cambiar solo ese archivo, por un momento olvida los ajustes de este
+    # paquete, y con ellos las redes seguras (docs/ipban-4.1.0.md). Los bloqueos siguen en el firewall mientras tanto.
+    if (-not (Test-Path -LiteralPath $r.ConfigFabrica)) { Write-TextoSeguro $r.ConfigFabrica ([IO.File]::ReadAllText($r.Config)) }
+    $config = New-ConfigServicios $r.ConfigFabrica $pedidos
+    try {
+        if ($corriendo) { Stop-SisServicio $script:Nombre $script:EsperaMaxima }
+        Write-TextoSeguro $r.Redes $TextoRedes
+        Write-TextoSeguro $r.Ajustes $ajustes
+        Write-TextoSeguro $r.Config $config
+    } finally { if ($corriendo) { Start-SisServicio $script:Nombre $script:EsperaMaxima } }
 }
 
 function Set-AvisosVistos([DateTime]$Hasta) {
@@ -613,7 +726,7 @@ function Clear-Bloqueos {
     }
     Invoke-Paso 'Quitar las reglas' { Remove-ReglasPropias } $fallas
     if (Test-Path -LiteralPath $r.Motor) {
-        Invoke-Paso 'Volver a observación' { Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $script:RegexObservar $ajustes.Minutos $ajustes.Intentos) } $fallas
+        Invoke-Paso 'Volver a observación' { Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $script:RegexObservar $ajustes.Minutos $ajustes.Intentos $ajustes.HorasFuerte $ajustes.AlPrimerFallo) } $fallas
         # Sin esto, IPBan volvería a poner los bloqueos vigentes al arrancar.
         Invoke-Paso 'Borrar la lista de bloqueos' {
             foreach ($cola in '', '-wal', '-shm') { $a = $r.BaseDatos + $cola; if (Test-Path -LiteralPath $a) { Remove-Item -LiteralPath $a -Force } }
@@ -628,7 +741,7 @@ function Resume-Observacion {
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
     $ajustes = Get-AjustesActuales
-    Write-TextoSeguro (Get-Rutas).Ajustes (New-AjustesIPBan $script:RegexObservar $ajustes.Minutos $ajustes.Intentos)
+    Write-TextoSeguro (Get-Rutas).Ajustes (New-AjustesIPBan $script:RegexObservar $ajustes.Minutos $ajustes.Intentos $ajustes.HorasFuerte $ajustes.AlPrimerFallo)
     Set-SisInicioServicio $script:Nombre 'delayed-auto'
     Start-SisServicio $script:Nombre $script:EsperaMaxima
 }

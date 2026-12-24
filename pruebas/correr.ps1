@@ -54,6 +54,22 @@ function Prueba([string]$Titulo, [scriptblock]$Bloque) {
     catch { $script:Mal += $Titulo; Write-Host "  MAL   $Titulo`n        $($_.Exception.Message)`n        $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red }
 }
 
+# Con la forma del ipban.config de verdad: textos con espacios, comentarios y expresiones.
+$configIPBan = @'
+<?xml version="1.0"?>
+<configuration>
+  <LogFilesToParse><LogFiles><LogFile><Id>IPBanCustom_Windows</Id><Source>IPBanCustom</Source><FailedLoginThreshold>0</FailedLoginThreshold></LogFile></LogFiles></LogFilesToParse>
+  <ExpressionsToBlock><Groups>
+    <!-- comentario -->
+    <Group><Id>RDP_AuditFailure</Id><Source>RDP</Source><FailedLoginThreshold>0</FailedLoginThreshold><Expressions><Expression><Regex><![CDATA[ ^(?<log>4625)$ ]]></Regex></Expression></Expressions></Group>
+    <Group><Id>RDP_Otro</Id><Source>RDP</Source><FailedLoginThreshold>0</FailedLoginThreshold></Group>
+    <Group><Id>MSSQL_Failed</Id><Source>MSSQL</Source><FailedLoginThreshold>0</FailedLoginThreshold></Group>
+    <Group><Id>MySQL_Failed</Id><Source>MySQL</Source><FailedLoginThreshold>0</FailedLoginThreshold></Group>
+  </Groups></ExpressionsToBlock>
+  <ExpressionsToNotify><Groups><Group><Id>RDP_Success</Id><Source>RDP</Source></Group></Groups></ExpressionsToNotify>
+  <appSettings><add key="BanTime" value="01:00:00:00" /></appSettings>
+</configuration>
+'@
 $listaBuena = "192.168.1.0/24 # local`n2001:db8:10:20::/64`n198.51.100.7   # quien administra`n"
 function New-Escenario([string]$Lista = $listaBuena) {
     # Copia del paquete con un "IPBan" vacío y su huella, para que Install-IDS corra completo.
@@ -62,7 +78,7 @@ function New-Escenario([string]$Lista = $listaBuena) {
     $contenido = Join-Path $temporal 'contenido'
     [void](New-Item -ItemType Directory -Path $contenido)
     [IO.File]::WriteAllText((Join-Path $contenido 'DigitalRuby.IPBan.exe'), 'no es un programa')
-    [IO.File]::WriteAllText((Join-Path $contenido 'ipban.config'), '<configuration/>')
+    [IO.File]::WriteAllText((Join-Path $contenido 'ipban.config'), $configIPBan)
     $zip = Join-Path $temporal 'ipban.zip'
     Compress-Archive -Path (Join-Path $contenido '*') -DestinationPath $zip
     $fijo = @{ version = '4.1.0'; origen = 'prueba'; bytes = (Get-Item $zip).Length; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() }
@@ -277,6 +293,22 @@ try {
         Invoke-CicloFalso 21; Assert-Que ((Get-Bloqueadas).Count -eq 0) 'no la soltó'
         Assert-Que ($script:F.Reglas.Count -eq 0) 'quedó la regla'
     }
+    Prueba 'a quien insiste lo bloquea más tiempo, al juntar los intentos o al primer fallo' {
+        Install-Prueba
+        foreach ($primero in $false, $true) {
+            $ip = if ($primero) { '8.8.4.4' } else { '9.9.9.9' }
+            Set-ConfiguracionIDS $listaBuena $true 20 3 '' 24 $primero
+            Send-Intentos $ip 3; Invoke-CicloFalso; Assert-Que ((Get-Bloqueadas) -contains $ip) 'no bloqueó'
+            Invoke-CicloFalso 1201; Assert-Que ((Get-Bloqueadas) -notcontains $ip) 'no la soltó a los 20 minutos'
+            Send-Intentos $ip 1; Invoke-CicloFalso; Assert-Que (((Get-Bloqueadas) -contains $ip) -eq $primero) "un fallo, al primero=$primero"
+            if (-not $primero) { Send-Intentos $ip 2; Invoke-CicloFalso }
+            Invoke-CicloFalso 80000; Assert-Que ((Get-Bloqueadas) -contains $ip) 'no duró 24 horas'
+            Invoke-CicloFalso 7000; Assert-Que ((Get-Bloqueadas) -notcontains $ip) 'no la soltó al día'
+        }
+        Set-ConfiguracionIDS $listaBuena $true 20 3 '' -1 $true
+        Send-Intentos '8.8.8.8' 3; Invoke-CicloFalso; Invoke-CicloFalso 1201; Send-Intentos '8.8.8.8' 1; Invoke-CicloFalso; Invoke-CicloFalso 31536000
+        Assert-Que ((Get-Bloqueadas) -contains '8.8.8.8') 'no fue para siempre'
+    }
     Prueba 'al reiniciar conserva los bloqueos vigentes' {
         Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
         Stop-SisServicio 'BeitonIDS' 1; $script:F.Reglas.Clear(); Start-SisServicio 'BeitonIDS' 1
@@ -442,6 +474,42 @@ try {
         $script:F.Servicios['BeitonIDS'].Estado = 'Stopped'; Assert-Falla { Set-ConfiguracionIDS $listaBuena $true 60 5 '' } 'apagado'
         Assert-Que (([IO.File]::ReadAllText($r.Redes) + [IO.File]::ReadAllText($r.Ajustes)) -ceq $antes) 'cambió algo'
     }
+    Prueba 'bloqueo a quien insiste: se guarda, se lee igual y no acepta tiempos que no crecen' {
+        Install-Prueba; $a = Get-AjustesActuales; Assert-Que ($a.HorasFuerte -eq 24 -and -not $a.AlPrimerFallo) 'de fábrica'
+        foreach ($x in @(0, $false), @(24, $false), @(24, $true), @(8760, $false), @(-1, $true)) {
+            Set-ConfiguracionIDS $listaBuena $true 90 4 '' $x[0] $x[1]
+            $a = Get-AjustesActuales; Assert-Que ($a.Minutos -eq 90 -and $a.HorasFuerte -eq $x[0] -and $a.AlPrimerFallo -eq $x[1]) "$($x -join ' '): $a"
+        }
+        Enable-Bloqueo -Confirmo; Clear-Bloqueos; Resume-Observacion
+        $a = Get-AjustesActuales; Assert-Que ($a.HorasFuerte -eq -1 -and $a.AlPrimerFallo) 'se perdió al quitar todo'
+        Assert-Falla { Set-ConfiguracionIDS $listaBuena $false 120 5 '' 2 $false } 'más que el primero'
+        Assert-Falla { Set-ConfiguracionIDS $listaBuena $false 60 5 '' 9000 $false } '8760'
+    }
+    Prueba 'servicios: apagar, intentos propios y regresar, siempre con IPBan detenido' {
+        Install-Prueba; $r = Get-Rutas; Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false; $texto = { [IO.File]::ReadAllText($r.Config).Replace("`r", '') }; $fabrica = & $texto
+        $lee = { (Get-ServiciosIDS | ForEach-Object { "$($_.Servicio)|$($_.Vigila)|$($_.Intentos)" }) -join ',' }
+        Assert-Que ((& $lee) -eq 'RDP|True|0,MSSQL|True|0,MySQL|True|0') (& $lee)
+        Send-Intentos '9.9.9.9'; Invoke-CicloFalso
+        $script:F.Llamadas.Clear(); Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|True|0', 'MSSQL|True|0', 'MySQL|True|0')
+        Assert-Que (-not ($script:F.Llamadas -match 'Servicio') -and -not (Test-Path $r.ConfigFabrica)) 'reinició sin cambios'
+        Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|True|3', 'MSSQL|True|0', 'MySQL|False|0')
+        Assert-Que ((($script:F.Llamadas -match 'S.*-SisServicio') -join ',') -eq 'Stop-SisServicio,Start-SisServicio') "$($script:F.Llamadas)"
+        Assert-Que ((& $lee) -eq 'RDP|True|3,MSSQL|True|0,MySQL|False|0') (& $lee)
+        $x = New-Object Xml.XmlDocument; $x.Load($r.Config)
+        Assert-Que ($x.SelectNodes("//ExpressionsToBlock//Group[Source='RDP' and FailedLoginThreshold='3']").Count -eq 2 -and $x.SelectNodes("//ExpressionsToNotify//Group").Count -eq 1 -and $x.InnerXml.Contains('<![CDATA[ ^(?<log>4625)$ ]]>')) 'el archivo'
+        Assert-Que ((Get-Bloqueadas) -contains '9.9.9.9') 'soltó un bloqueo'
+        Send-Intentos '8.8.4.4' 3; Invoke-CicloFalso; Assert-Que ((Get-Bloqueadas) -contains '8.8.4.4') 'no usó los intentos propios'
+        Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|False|0'); Send-Intentos '8.8.8.8' 50; Invoke-CicloFalso; Assert-Que ((Get-Bloqueadas) -notcontains '8.8.8.8') 'vigiló uno apagado'
+        Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|True|0', 'MSSQL|True|0', 'MySQL|True|0'); Assert-Que ((& $texto) -ceq $fabrica) 'no quedó como de fábrica'
+        foreach ($malo in 'Otro|True|0', 'RDP|True|2', 'RDP|True', "RDP|True|5`n") { Assert-Falla { Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @($malo) } '' }
+        $script:F.Falla['Stop-SisServicio'] = $true; Assert-Falla { Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|True|4') } 'simulada'
+        Assert-Que ((& $texto) -ceq $fabrica -and $script:F.Servicios['BeitonIDS'].Estado -eq 'Running') 'cambió algo sin detener'
+    }
+    Prueba 'consejos: dice lo que falta y calla lo que está bien' {
+        Install-Prueba; Assert-Que ((Get-ConsejosIDS).Consejos.Count -eq 4) 'recién instalado'
+        Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false; $script:F.Seguridad = [pscustomobject]@{ EscritorioRemoto = $true; ExigeNLA = $true; Smb1 = $null; AdministradorActivo = $false }
+        $c = Get-ConsejosIDS; Assert-Que ($c.Consejos.Count -eq 0 -and $c.SinDato -eq 'SMB 1') "$($c.Consejos) / $($c.SinDato)"
+    }
     Prueba 'guardar activa el bloqueo, y quitar todo conserva los ajustes' {
         Install-Prueba; Set-ConfiguracionIDS "$listaBuena`n203.0.113.0/24" $true 1500 7 ''
         $a = Get-AjustesActuales; Assert-Que (-not $a.Observando -and $a.Minutos -eq 1500 -and $a.Intentos -eq 7) "$a"
@@ -488,6 +556,8 @@ try {
         $s = [Lector]::Leer($c + 'Login failure, ignoring whitelisted ip address 2a00:1450::9, a, b, RDP, reason: Regex .'); Assert-Que ($s.Direccion -eq '2a00:1450::9' -and $s.Usuario -eq 'a, b') 'observación'
         Assert-Que ([Lector]::Leer($c + 'Banning ip address: 8.8.4.4, user name: x, config blacklisted: False, count: 5, extra info: , duration: 01:00:00').Que -eq 'Bloqueo') 'bloqueo'
         Assert-Que ([Lector]::Leer($c + 'Un-banning ip address 8.8.4.4, ban expired').Que -eq 'Desbloqueo') 'desbloqueo'
+        Assert-Que ([Lector]::Leer($c + 'Preparing ip address 8.8.4.4 for next ban time 1.00:00:00').Que -eq 'Desbloqueo') 'venció el primero'
+        Assert-Que ([Lector]::Leer($c + 'Banning ip address: 8.8.4.4, user name: x, config blacklisted: False, count: 5, extra info: , duration: 01:00:00').Intentos -eq 5) 'cuántos intentos'
         Assert-Que ($null -eq [Lector]::Leer($c + 'Login failure: no-es-ip, x, RDP, 1, , reason: ') -and $null -eq [Lector]::Leer('basura')) 'basura'
         $malo = "a$([char]0x202E)b`t$('x' * 500)"; $l = [Lector]::Limpiar($malo); Assert-Que ($l.Length -eq 81 -and $l.StartsWith([string]('a' + [char]0xB7 + 'b' + [char]0xB7 + 'x'))) $l
     }

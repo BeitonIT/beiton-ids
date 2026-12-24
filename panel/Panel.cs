@@ -154,8 +154,56 @@ sealed class Numero
     }
 }
 
+// Un servicio con su casilla y sus intentos. 0 = los generales.
+sealed class FilaServicio
+{
+    public readonly string Clave;
+    readonly CheckBox vigila, propios;
+    readonly Numero intentos;
+    public readonly Grid Vista = new Grid { Margin = new Thickness(0, 7, 0, 7) };
+    public event Action Cambio;
+
+    public FilaServicio(string clave, string nombre, bool si, int veces, FrameworkElement estilos)
+    {
+        Clave = clave;
+        Func<string, Style> estilo = n => (Style)estilos.FindResource(n);
+        vigila = new CheckBox { Style = estilo("Casilla"), Content = nombre, IsChecked = si, VerticalAlignment = VerticalAlignment.Center };
+        propios = new CheckBox { Style = estilo("Casilla"), Content = "Intentos propios", IsChecked = veces > 0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 14, 0) };
+        var caja = new TextBox { Width = 52, Margin = new Thickness(6, 0, 6, 0), TextAlignment = TextAlignment.Center, Padding = new Thickness(2, 0, 2, 0), MaxLength = 2, Text = (veces > 0 ? veces : 5).ToString() };
+        Button menos = new Button { Style = estilo("Paso"), Content = "−" }, mas = new Button { Style = estilo("Paso"), Content = "+" };
+        System.Windows.Automation.AutomationProperties.SetName(propios, "Intentos propios de " + nombre);
+        System.Windows.Automation.AutomationProperties.SetName(caja, "Intentos de " + nombre);
+        System.Windows.Automation.AutomationProperties.SetName(menos, "Menos intentos de " + nombre);
+        System.Windows.Automation.AutomationProperties.SetName(mas, "Más intentos de " + nombre);
+        intentos = new Numero(caja, menos, mas, 3, 50);
+        var pasos = new StackPanel { Orientation = Orientation.Horizontal };
+        pasos.Children.Add(menos); pasos.Children.Add(caja); pasos.Children.Add(mas);
+        Vista.ColumnDefinitions.Add(new ColumnDefinition());
+        Vista.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Vista.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(propios, 1); Grid.SetColumn(pasos, 2);
+        Vista.Children.Add(vigila); Vista.Children.Add(propios); Vista.Children.Add(pasos);
+        Action ver = delegate
+        {
+            propios.IsEnabled = vigila.IsChecked == true;
+            pasos.Visibility = vigila.IsChecked == true && propios.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
+        };
+        RoutedEventHandler toca = delegate { ver(); if (Cambio != null) Cambio(); };
+        vigila.Checked += toca; vigila.Unchecked += toca; propios.Checked += toca; propios.Unchecked += toca;
+        intentos.Cambio += delegate { if (Cambio != null) Cambio(); };
+        ver();
+    }
+
+    public string Texto { get { return Clave + "|" + (vigila.IsChecked == true) + "|" + (vigila.IsChecked == true && propios.IsChecked == true ? intentos.Valor : 0); } }
+#if PRUEBA
+    public void Poner(bool si, int veces) { vigila.IsChecked = si; propios.IsChecked = veces > 0; if (veces > 0) intentos.Valor = veces; }
+#endif
+}
+
 sealed class Panel : Window
 {
+    const string Correo = "contacto@beiton.mx", Sitio = "https://beiton.mx";
+
     readonly Motor motor;
     readonly string[] args;
     readonly FrameworkElement raiz;
@@ -163,14 +211,17 @@ sealed class Panel : Window
     readonly Dictionary<string, FrameworkElement> paginas = new Dictionary<string, FrameworkElement>();
     readonly DataGrid bloqueos, avisos, registro;
     readonly TextBox buscar, redes, miDireccion;
-    readonly RadioButton observar, bloquear;
-    readonly Numero intentos, horas, minutos;
-    readonly Button soltar, vistos, encender, emergencia, guardarRedes, guardarAjustes, actualizar;
+    readonly RadioButton observar, bloquear, otraVez, primerFallo;
+    readonly CheckBox fuerte, siempre;
+    readonly Numero intentos, horas, minutos, horasFuerte;
+    readonly Button soltar, vistos, encender, emergencia, guardarRedes, guardarAjustes, actualizar, guardarServicios, revisarConsejos, copiarIdea, escribirIdea;
+    readonly TextBox idea;
+    readonly List<FilaServicio> servicios = new List<FilaServicio>();
 
     List<Suceso> sucesos = new List<Suceso>();
     DateTime visto = DateTime.MinValue, ultimoAviso = DateTime.MinValue;
-    string motorCarpeta, baseDatos;
-    bool observando = true, corriendo, ocupado, cambiandoCampos, redesTocadas, ajustesTocados, cerrarSinPreguntar, conFalla;
+    string motorCarpeta, baseDatos, version = "";
+    bool observando = true, corriendo, ocupado, cambiandoCampos, redesTocadas, ajustesTocados, serviciosTocados, cerrarSinPreguntar, conFalla;
     TaskCompletionSource<bool> respuesta;
     IInputElement antesDePreguntar;
     public bool Falla = false;
@@ -186,7 +237,7 @@ sealed class Panel : Window
         Width = 1120; Height = 720; MinWidth = 960; MinHeight = 560;
         raiz = Diseno.Cargar(this, "Panel.xaml");
 
-        foreach (var nombre in new[] { "Inicio", "Bloqueos", "Avisos", "Registro", "Redes", "Ajustes" })
+        foreach (var nombre in new[] { "Inicio", "Bloqueos", "Avisos", "Registro", "Redes", "Servicios", "Ajustes", "Sugerencias" })
         {
             string cual = nombre;
             paginas[cual] = El<FrameworkElement>("pagina" + cual);
@@ -200,6 +251,10 @@ sealed class Panel : Window
         intentos = new Numero(El<TextBox>("intentos"), El<Button>("intentosMenos"), El<Button>("intentosMas"), 3, 50);
         horas = new Numero(El<TextBox>("horas"), El<Button>("horasMenos"), El<Button>("horasMas"), 0, 720);
         minutos = new Numero(El<TextBox>("minutos"), El<Button>("minutosMenos"), El<Button>("minutosMas"), 0, 59);
+        horasFuerte = new Numero(El<TextBox>("horasFuerte"), El<Button>("horasFuerteMenos"), El<Button>("horasFuerteMas"), 1, 8760);
+        fuerte = El<CheckBox>("fuerte"); siempre = El<CheckBox>("siempre"); otraVez = El<RadioButton>("otraVez"); primerFallo = El<RadioButton>("primerFallo");
+        guardarServicios = El<Button>("guardarServicios"); revisarConsejos = El<Button>("revisarConsejos");
+        copiarIdea = El<Button>("copiarIdea"); escribirIdea = El<Button>("escribirIdea"); idea = El<TextBox>("idea");
 
         Conectar();
 #if PRUEBA
@@ -217,7 +272,7 @@ sealed class Panel : Window
         {
             if (cerrarSinPreguntar) return;
             if (ocupado) { Decir("Espera a que termine.", "Ambar"); e.Cancel = true; return; }
-            if (!redesTocadas && !ajustesTocados) return;
+            if (!redesTocadas && !ajustesTocados && !serviciosTocados) return;
             e.Cancel = true;
             if (respuesta == null && await Confirmar("Hay cambios sin guardar", "Si cierras ahora, se pierden.", "Cerrar sin guardar")) { cerrarSinPreguntar = true; Close(); }
         };
@@ -250,6 +305,9 @@ sealed class Panel : Window
         Action toca = delegate { if (!cambiandoCampos) ajustesTocados = true; };
         observar.Checked += delegate { toca(); };
         bloquear.Checked += delegate { toca(); };
+        RoutedEventHandler tocaFuerte = delegate { VerFuerte(); toca(); };
+        fuerte.Checked += tocaFuerte; fuerte.Unchecked += tocaFuerte; siempre.Checked += tocaFuerte; siempre.Unchecked += tocaFuerte;
+        otraVez.Checked += tocaFuerte; primerFallo.Checked += tocaFuerte; horasFuerte.Cambio += toca;
         intentos.Cambio += toca; horas.Cambio += toca; minutos.Cambio += toca;
         guardarAjustes.Click += async delegate
         {
@@ -257,9 +315,102 @@ sealed class Panel : Window
             if (bloquea && observando && !await Confirmar("¿Empezar a bloquear?", "Estas redes nunca se bloquean:\n\n" + redes.Text.Trim() + "\n\nRevisa que estén todas las direcciones desde donde se administra este equipo.", "Empezar a bloquear")) return;
             await Guardar(bloquea, bloquea ? "Guardado. El bloqueo está activo en unos 15 segundos." : "Guardado. Solo observa: no bloquea a nadie.");
         };
+        guardarServicios.Click += async delegate { await Guardar(!observando, "Servicios guardados."); };
+        El<RadioButton>("irSugerencias").Checked += async delegate { await LeerConsejos(); };
+        revisarConsejos.Click += async delegate { await LeerConsejos(); };
+        idea.TextChanged += delegate { copiarIdea.IsEnabled = escribirIdea.IsEnabled = idea.Text.Trim().Length > 0; };
+        copiarIdea.Click += delegate { Copiar("Copiado. Pégalo en un correo para " + Correo + "."); };
+        escribirIdea.Click += delegate
+        {
+            // Un enlace de correo muy largo se corta: entonces se copia.
+            string enlace = "mailto:" + Correo + "?subject=" + Uri.EscapeDataString("Sugerencia para Beiton IDS") + "&body=" + Uri.EscapeDataString(Mensaje());
+            if (enlace.Length > 2000) { Copiar("Es largo para abrirlo solo. Ya está copiado: pégalo en un correo para " + Correo + "."); return; }
+            Abrir(enlace, "Se abrió tu correo con el mensaje. Falta que lo envíes tú. Si no se abrió, usa Copiar.");
+        };
+        El<System.Windows.Documents.Hyperlink>("sitio").Click += delegate { Abrir(Sitio, ""); };
         El<Button>("preguntaSi").Click += delegate { Contestar(true); };
         El<Button>("preguntaNo").Click += delegate { Contestar(false); };
         PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Escape && respuesta != null) { e.Handled = true; Contestar(false); } };
+    }
+
+    void VerFuerte()
+    {
+        El<StackPanel>("cajaFuerte").Ver(fuerte.IsChecked == true);
+        El<StackPanel>("cajaHorasFuerte").Ver(siempre.IsChecked != true);
+    }
+
+    // ---------- Sugerencias ----------
+
+    string Mensaje() { return idea.Text.Trim() + "\r\n\r\nBeiton IDS " + version; }
+
+    void Copiar(string bien)
+    {
+        try { Clipboard.SetDataObject(Mensaje(), true); Decir(bien, "Verde"); }
+        catch (ExternalException) { Decir("Otro programa tiene ocupado el portapapeles. Intenta otra vez.", "Ambar"); }
+    }
+
+    // Lo abre el escritorio, sin los permisos de administrador del panel.
+    void Abrir(string enlace, string bien)
+    {
+#if PRUEBA
+        File.AppendAllText(Path.Combine(args[0], "enlaces.txt"), enlace + "\n");
+#else
+        try { Icono.Abrir(enlace); }
+        catch (Exception e) { Decir("No se pudo abrir: " + e.Message, "Rojo"); return; }
+#endif
+        Decir(bien, "Verde");
+    }
+
+    async Task LeerConsejos()
+    {
+        if (!revisarConsejos.IsEnabled) return;
+        revisarConsejos.IsEnabled = false;
+        Texto("resumenConsejos").Text = "Revisando este equipo…";
+        try
+        {
+            var r = await motor.Correr("Get-ConsejosIDS", null);
+            var lista = Lista(r, "Consejos");
+            int fuera = sucesos.Where(s => s.Que.StartsWith("Intento") && s.Servicio == "RDP" && s.Cuando > DateTime.Now.AddDays(-1) && !Privada(s.Direccion)).Select(s => s.Direccion).Distinct().Count();
+            if (fuera > 0) lista.Insert(0, "Quita Escritorio remoto de internet\nEn 24 horas probaron entrar desde " + (fuera == 1 ? "1 dirección" : fuera.ToString("N0") + " direcciones") + " de internet. Lo más seguro es cerrar ese puerto en el módem y entrar por una VPN.\n");
+            var caja = El<StackPanel>("listaConsejos");
+            caja.Children.Clear();
+            foreach (var c in lista) caja.Children.Add(Consejo(c.Split('\n')));
+            string sinDato = Dato(r, "SinDato");
+            Texto("resumenConsejos").Text = (lista.Count == 0 ? "No hay nada que mejorar en lo que se revisa." : lista.Count == 1 ? "Hay 1 cosa que conviene mejorar en este equipo." : "Hay " + lista.Count + " cosas que conviene mejorar en este equipo.") +
+                " Solo se revisa; no se cambia nada." + (sinDato.Length > 0 ? " No se pudo revisar: " + sinDato + "." : "");
+        }
+        catch (Exception e) { Texto("resumenConsejos").Text = "No se pudo revisar: " + e.Message; }
+        revisarConsejos.IsEnabled = true;
+    }
+
+    static bool Privada(string direccion)
+    {
+        System.Net.IPAddress ip;
+        if (!System.Net.IPAddress.TryParse(direccion, out ip)) return true;
+        var b = ip.GetAddressBytes();
+        if (b.Length == 16) return ip.IsIPv6LinkLocal || (b[0] & 0xFE) == 0xFC || System.Net.IPAddress.IsLoopback(ip);
+        return b[0] == 10 || b[0] == 127 || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
+    }
+
+    // Partes: título, texto y la página del panel donde se cambia, si la hay.
+    Border Consejo(string[] partes)
+    {
+        var fila = new DockPanel();
+        var icono = new TextBlock { Style = (Style)raiz.FindResource("Icono"), Text = "\uE7BA", FontSize = 20, Foreground = Diseno.Color("Ambar"), Margin = new Thickness(0, 2, 16, 0), VerticalAlignment = VerticalAlignment.Top };
+        fila.Children.Add(icono);
+        if (partes[2].Length > 0)
+        {
+            string pagina = partes[2];
+            var ir = new Button { Style = (Style)raiz.FindResource("Secundario"), Content = "Ir a " + pagina, Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            ir.Click += delegate { El<RadioButton>("ir" + pagina).IsChecked = true; };
+            DockPanel.SetDock(ir, Dock.Right);
+            fila.Children.Add(ir);
+        }
+        var textos = new StackPanel();
+        textos.Children.Add(new TextBlock { Style = (Style)raiz.FindResource("Subtitulo"), Text = partes[0], TextWrapping = TextWrapping.Wrap });
+        textos.Children.Add(new TextBlock { Style = (Style)raiz.FindResource("Nota"), Text = partes[1], Margin = new Thickness(0, 3, 0, 0) });
+        fila.Children.Add(textos);
+        return new Border { Style = (Style)raiz.FindResource("Caja"), Margin = new Thickness(0, 0, 0, 10), Child = fila };
     }
 
     void ActivarSoltar() { soltar.IsEnabled = corriendo && bloqueos.SelectedItems.Count > 0; }
@@ -269,6 +420,15 @@ sealed class Panel : Window
     static string Dato(PSObject o, string nombre) { var p = o.Properties[nombre]; return p == null || p.Value == null ? "" : p.Value.ToString(); }
     static bool Si(PSObject o, string nombre) { return Dato(o, nombre) == "True"; }
 
+    static List<string> Lista(PSObject o, string nombre)
+    {
+        var lista = new List<string>();
+        var crudos = o.Properties[nombre].Value;
+        if (crudos is PSObject) crudos = ((PSObject)crudos).BaseObject;
+        if (crudos is IEnumerable) foreach (var p in (IEnumerable)crudos) lista.Add(p.ToString());
+        return lista;
+    }
+
     async Task LeerEstado()
     {
         var e = await motor.Correr("Get-PanelIDS", null);
@@ -277,7 +437,8 @@ sealed class Panel : Window
         observando = Si(e, "Observando");
         corriendo = Si(e, "Corriendo");
         visto = Vigia.Fecha(Dato(e, "AvisosVistos"));
-        int m = int.Parse(Dato(e, "Minutos")), veces = int.Parse(Dato(e, "Intentos"));
+        int m = int.Parse(Dato(e, "Minutos")), veces = int.Parse(Dato(e, "Intentos")), hf = int.Parse(Dato(e, "HorasFuerte"));
+        version = Dato(e, "VersionIDS");
 
         string color = !corriendo ? "Rojo" : observando ? "Ambar" : "Verde";
         El<Border>("estado").Background = Diseno.Color(color + "Suave");
@@ -286,14 +447,11 @@ sealed class Panel : Window
         Texto("modo").Text = !corriendo ? "Apagado" : observando ? "Observando" : "Bloqueo activo";
         Texto("modo").Foreground = Diseno.Color(color);
         Texto("detalle").Text = !corriendo ? "No vigila ni bloquea a nadie." : observando ? "Anota los intentos fallidos y no bloquea a nadie. Para bloquear, ve a Ajustes." :
-            "Bloquea durante " + Duracion(m) + " a quien falle " + veces + " veces.";
-        Texto("version").Text = "Versión " + Dato(e, "VersionIDS") + "\nIPBan " + Dato(e, "Version") + (corriendo ? " · " + Dato(e, "MemoriaMB") + " MB" : "");
+            "Bloquea durante " + Duracion(m) + " a quien falle " + veces + " veces" + (hf == 0 ? "." : hf < 0 ? ", y para siempre a quien insista." : ", y " + Duracion(60 * hf) + " a quien insista.");
+        Texto("version").Text = "Versión " + version + "\nIPBan " + Dato(e, "Version") + (corriendo ? " · " + Dato(e, "MemoriaMB") + " MB" : "");
         encender.Ver(!corriendo);
 
-        var lista = new List<string>();
-        var crudos = e.Properties["Problemas"].Value;
-        if (crudos is PSObject) crudos = ((PSObject)crudos).BaseObject;
-        if (crudos is IEnumerable) foreach (var p in (IEnumerable)crudos) lista.Add(p.ToString());
+        var lista = Lista(e, "Problemas");
         Texto("problemas").Text = string.Join("\n", lista);
         El<Border>("cajaProblemas").Ver(lista.Count > 0);
 
@@ -308,11 +466,35 @@ sealed class Panel : Window
                 horas.Valor = m / 60;
                 minutos.Valor = m % 60;
                 intentos.Valor = veces;
+                fuerte.IsChecked = hf != 0;
+                siempre.IsChecked = hf < 0;
+                horasFuerte.Valor = hf > 0 ? hf : 24;
+                primerFallo.IsChecked = Si(e, "AlPrimerFallo");
+                otraVez.IsChecked = !Si(e, "AlPrimerFallo");
+                VerFuerte();
             }
+            if (!serviciosTocados) PintarServicios(Lista(e, "Servicios"));
         }
         finally { cambiandoCampos = false; }
         El<Border>("cajaDireccion").Ver(Dato(e, "Sesion") == "Desconocida");
         ActivarSoltar();
+    }
+
+    void PintarServicios(List<string> lista)
+    {
+        // Si no cambió nada no se vuelve a hacer: así no se pierde el lugar.
+        if (string.Join("\n", lista.Select(s => s.Substring(0, s.LastIndexOf('|')))) == string.Join("\n", servicios.Select(s => s.Texto))) return;
+        var caja = El<StackPanel>("listaServicios");
+        caja.Children.Clear();
+        servicios.Clear();
+        foreach (var s in lista)
+        {
+            var p = s.Split('|');
+            var fila = new FilaServicio(p[0], p[3], p[1] == "True", int.Parse(p[2]), raiz);
+            fila.Cambio += delegate { if (!cambiandoCampos) serviciosTocados = true; };
+            servicios.Add(fila);
+            caja.Children.Add(fila.Vista);
+        }
     }
 
     static string Duracion(int m)
@@ -329,6 +511,8 @@ sealed class Panel : Window
             string carpeta = motorCarpeta, archivo = baseDatos;
             var bloq = await Task.Run(() => Lector.Bloqueos(archivo));
             sucesos = await Task.Run(() => Lector.Registro(carpeta, 20000));
+            // Según los ajustes, IPBan pone en cero la cuenta al bloquear; con cuántos fue queda en el registro.
+            foreach (var b in bloq.Where(b => b.Intentos == 0)) { var s = sucesos.FirstOrDefault(x => x.Que == "Bloqueo" && x.Direccion == b.Direccion); if (s != null) b.Intentos = s.Intentos; }
             Llenar(bloqueos, bloq.Select(b => new Renglon { Direccion = b.Direccion, Servicio = b.Servicio, Usuario = b.Usuario, Intentos = b.Intentos, Fecha = b.Desde, Hasta = b.Hasta }));
             Texto("resumenBloqueos").Text = bloq.Count == 0 ? (corriendo && observando ? "Está observando: no bloquea a nadie." : "") : "Marca las que quieras soltar. Con Ctrl marcas varias.";
             El<FrameworkElement>("vacioBloqueos").Ver(bloq.Count == 0);
@@ -387,9 +571,11 @@ sealed class Panel : Window
     async Task Guardar(bool conBloqueo, string bien)
     {
         if (await Hacer("Guardando…", "Set-ConfiguracionIDS", new Dictionary<string, object> {
-            { "TextoRedes", redes.Text }, { "Bloquear", conBloqueo }, { "MinutosBloqueo", horas.Valor * 60 + minutos.Valor }, { "Intentos", intentos.Valor }, { "MiDireccion", miDireccion.Text.Trim() } }, null))
+            { "TextoRedes", redes.Text }, { "Bloquear", conBloqueo }, { "MinutosBloqueo", horas.Valor * 60 + minutos.Valor }, { "Intentos", intentos.Valor },
+            { "HorasFuerte", fuerte.IsChecked != true ? 0 : siempre.IsChecked == true ? -1 : horasFuerte.Valor }, { "AlPrimerFallo", primerFallo.IsChecked == true },
+            { "Servicios", servicios.Select(s => s.Texto).ToArray() }, { "MiDireccion", miDireccion.Text.Trim() } }, null))
         {
-            redesTocadas = ajustesTocados = false;
+            redesTocadas = ajustesTocados = serviciosTocados = false;
             await Hacer("Leyendo…", null, null, bien);
         }
     }
@@ -473,7 +659,7 @@ sealed class Panel : Window
         {
             Foto("1-inicio");
             Comprobar(Texto("modo").Text == "Bloqueo activo" && Texto("cifra1").Text == "2" && !El<Border>("cajaProblemas").IsVisible, "inicio: " + Texto("modo").Text + " " + Texto("cifra1").Text + " " + Texto("problemas").Text);
-            Comprobar(Texto("cifra2").Text == "3" && Texto("cifra3").Text == "2" && Texto("detalle").Text == "Bloquea durante 1 hora a quien falle 5 veces.", "cifras: " + Texto("cifra2").Text + " " + Texto("cifra3").Text + " " + Texto("detalle").Text);
+            Comprobar(Texto("cifra2").Text == "3" && Texto("cifra3").Text == "2" && Texto("detalle").Text == "Bloquea durante 1 hora a quien falle 5 veces, y 24 horas a quien insista.", "cifras: " + Texto("cifra2").Text + " " + Texto("cifra3").Text + " " + Texto("detalle").Text);
 
             Ir("Avisos"); Foto("3-avisos");
             Comprobar(Texto("cuentaMenu").Text == "1" && El<Border>("globoMenu").IsVisible && Filas(avisos).Count == 1 && Filas(avisos)[0].Nuevo, "avisos: " + Texto("cuentaMenu").Text);
@@ -501,6 +687,24 @@ sealed class Panel : Window
             Comprobar(Texto("avisoTexto").Text.Contains("198.51.100.7") && redesTocadas, "dejó quitar la dirección de la sesión");
             redes.Text = buenas + "\r\n2a00:1450::/32  # sucursal"; await Pulsar(guardarRedes);
             Comprobar(!redesTocadas && redes.Text.Contains("sucursal"), "guardar redes");
+
+            Ir("Servicios"); Comprobar(servicios.Count == 3 && !serviciosTocados, "lista de servicios: " + servicios.Count);
+            servicios.First(s => s.Clave == "RDP").Poner(true, 3); servicios.First(s => s.Clave == "MySQL").Poner(false, 0);
+            Comprobar(serviciosTocados, "servicios tocados"); Foto("11-servicios"); await Pulsar(guardarServicios);
+            Comprobar(!serviciosTocados && corriendo && string.Join(",", servicios.Select(s => s.Texto)) == "RDP|True|3,MSSQL|True|0,MySQL|False|0", "guardar servicios: " + string.Join(",", servicios.Select(s => s.Texto)));
+
+            Ir("Ajustes"); Comprobar(fuerte.IsChecked == true && horasFuerte.Valor == 24 && otraVez.IsChecked == true, "de fábrica");
+            siempre.IsChecked = true; primerFallo.IsChecked = true; await Pulsar(guardarAjustes); Foto("12-siempre");
+            Comprobar(siempre.IsChecked == true && primerFallo.IsChecked == true && !ajustesTocados && Texto("detalle").Text.EndsWith("para siempre a quien insista."), "para siempre");
+            siempre.IsChecked = false; horasFuerte.Valor = 48; otraVez.IsChecked = true; await Pulsar(guardarAjustes); El<ScrollViewer>("paginaAjustes").ScrollToEnd(); Foto("13-insiste");
+            Comprobar(horasFuerte.Valor == 48 && otraVez.IsChecked == true && siempre.IsChecked == false, "quien insiste"); El<ScrollViewer>("paginaAjustes").ScrollToTop();
+            fuerte.IsChecked = false; await Pulsar(guardarAjustes); Comprobar(fuerte.IsChecked == false && !El<StackPanel>("cajaFuerte").IsVisible, "sin segundo bloqueo");
+
+            Ir("Sugerencias"); for (int i = 0; i < 100 && !revisarConsejos.IsEnabled; i++) await Task.Delay(50);
+            Comprobar(El<StackPanel>("listaConsejos").Children.Count == 5 && !escribirIdea.IsEnabled, "consejos: " + El<StackPanel>("listaConsejos").Children.Count + " " + Texto("resumenConsejos").Text);
+            Foto("14-sugerencias"); idea.Text = "Más \"color\" & luz"; El<ScrollViewer>("paginaSugerencias").ScrollToEnd(); await Pulsar(escribirIdea); Foto("15-buzon");
+            El<System.Windows.Documents.Hyperlink>("sitio").RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+            Comprobar(File.ReadAllText(Path.Combine(args[0], "enlaces.txt")) == "mailto:contacto@beiton.mx?subject=Sugerencia%20para%20Beiton%20IDS&body=M%C3%A1s%20%22color%22%20%26%20luz%0D%0A%0D%0ABeiton%20IDS%20" + version + "\nhttps://beiton.mx\n", "enlaces");
 
             Ir("Ajustes"); intentos.Valor = 7; horas.Valor = 2; minutos.Valor = 30; await Pulsar(guardarAjustes); Foto("7-ajustes");
             Comprobar(intentos.Valor == 7 && horas.Valor == 2 && minutos.Valor == 30 && bloquear.IsChecked == true && !ajustesTocados, "guardar ajustes");

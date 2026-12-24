@@ -2,7 +2,7 @@
 # para comprobar que la configuración, las reglas y los scripts de este paquete encajan. Lee los ajustes reales que
 # escribe el paquete y guarda los bloqueos en un archivo donde IPBan guarda su base.
 $script:Motor = $null
-function New-MotorFalso { $script:Motor = @{ Ahora = [DateTime]'2026-01-01T00:00:00Z'; Datos = @{}; NoDesbloquea = $false; Fallos = @{}; Bloqueos = @{}; Ultimo = @{}; Pendientes = New-Object Collections.ArrayList; Ignorados = 0 } }
+function New-MotorFalso { $script:Motor = @{ Ahora = [DateTime]'2026-01-01T00:00:00Z'; Datos = @{}; NoDesbloquea = $false; Fallos = @{}; Bloqueos = @{}; Nivel = @{}; Ultimo = @{}; Pendientes = New-Object Collections.ArrayList; Ignorados = 0 } }
 
 function Read-EventoFalso([string]$Xml) {
     # Mismas condiciones que el grupo RDP de ipban.config: errores de auditoría, evento 4625 e IpAddress.
@@ -55,7 +55,7 @@ function Update-FirewallFalso {
 }
 function Start-MotorFalso {
     # Al arrancar vuelve a poner los bloqueos de su base.
-    $script:Motor.Fallos = @{}; $script:Motor.Bloqueos = @{}; $script:Motor.Pendientes.Clear()
+    $script:Motor.Fallos = @{}; $script:Motor.Bloqueos = @{}; $script:Motor.Nivel = @{}; $script:Motor.Pendientes.Clear()
     if (Test-Path -LiteralPath (Get-BaseFalsa)) {
         foreach ($f in [Lector]::Consultar((Get-BaseFalsa), 'SELECT IPAddressText, BanEndDate, FailedLoginCount, BanDate, UserName FROM IPAddresses')) {
             $script:Motor.Bloqueos[$f[0]] = [DateTime]::SpecifyKind('1970-01-01', 'Utc').AddMilliseconds([long]$f[1])
@@ -63,7 +63,7 @@ function Start-MotorFalso {
         }
     }
     Invoke-CicloFalso
-    [IO.File]::WriteAllText((Get-Rutas).Registro, 'WARN|IPBan|IPBan is running correctly. You can perform a failed login')
+    [IO.File]::AppendAllText((Get-Rutas).Registro, "`nWARN|IPBan|IPBan is running correctly. You can perform a failed login`n")
 }
 function Invoke-CicloFalso([int]$Segundos = 15) {
     if ($script:F.Servicios['BeitonIDS'].Estado -ne 'Running') { $script:Motor.Pendientes.Clear(); return }
@@ -71,17 +71,30 @@ function Invoke-CicloFalso([int]$Segundos = 15) {
     $ajustes = Read-AjustesIPBan (Get-Rutas).Ajustes
     $script:Motor.Prefijo = $ajustes['FirewallRulePrefix']
     $seguras = New-Object Text.RegularExpressions.Regex $ajustes['WhitelistRegex'], 'IgnoreCase, CultureInvariant'
-    $d = $ajustes['BanTime'] -split ':'
-    $duracion = New-Object TimeSpan ([int]$d[0]), ([int]$d[1]), ([int]$d[2]), ([int]$d[3])
-    foreach ($ip in @($script:Motor.Bloqueos.Keys)) { if ($script:Motor.Bloqueos[$ip] -le $script:Motor.Ahora -or $seguras.IsMatch($ip)) { $script:Motor.Bloqueos.Remove($ip) } }
+    # Varios tiempos separados por coma: cada bloqueo de la misma dirección usa el siguiente. Cero es lo más que se puede.
+    $tiempos = @($ajustes['BanTime'] -split ',' | ForEach-Object { $d = $_ -split ':'; $x = New-Object TimeSpan ([int]$d[0]), ([int]$d[1]), ([int]$d[2]), ([int]$d[3]); if ($x.Ticks) { $x } else { [TimeSpan]::FromDays(9999) } })
+    $aCero = $ajustes['ResetFailedLoginCountForUnbannedIPAddresses'] -eq 'true'
+    $config = New-Object Xml.XmlDocument; $config.LoadXml([IO.File]::ReadAllText((Get-Rutas).Config))
+    $grupo = $config.SelectSingleNode("//ExpressionsToBlock//Group[Source='RDP']")
+    $tope = if ($grupo -and [int]$grupo.FailedLoginThreshold) { [int]$grupo.FailedLoginThreshold } else { [int]$ajustes['FailedLoginAttemptsBeforeBan'] }
+    foreach ($ip in @($script:Motor.Bloqueos.Keys)) {
+        if ($seguras.IsMatch($ip)) { $script:Motor.Bloqueos.Remove($ip); $script:Motor.Nivel.Remove($ip) }
+        elseif ($script:Motor.Bloqueos[$ip] -le $script:Motor.Ahora) {
+            $script:Motor.Bloqueos.Remove($ip)
+            $script:Motor.Nivel[$ip] = 1 + [int]$script:Motor.Nivel[$ip]
+            if ($script:Motor.Nivel[$ip] -ge $tiempos.Count) { $script:Motor.Nivel.Remove($ip) }      # pasó el último: empieza de cero
+            elseif (-not $aCero) { $script:Motor.Fallos[$ip] = $script:Motor.Datos[$ip].Intentos }
+        }
+    }
     foreach ($evento in $script:Motor.Pendientes) {
         $ip = $evento.Ip
+        if (-not $grupo) { continue }                      # ese servicio no se vigila
         if ((Test-Privada $ip) -or $seguras.IsMatch($ip)) { $script:Motor.Ignorados++; continue }
         if ($script:Motor.Bloqueos.ContainsKey($ip)) { continue }
         $script:Motor.Fallos[$ip] = 1 + [int]$script:Motor.Fallos[$ip]
-        if ($script:Motor.Fallos[$ip] -ge [int]$ajustes['FailedLoginAttemptsBeforeBan']) {
-            $script:Motor.Datos[$ip] = @{ Intentos = $script:Motor.Fallos[$ip]; Desde = (ConvertTo-Ms $script:Motor.Ahora); Usuario = $evento.Usuario }
-            $script:Motor.Bloqueos[$ip] = $script:Motor.Ahora + $duracion; $script:Motor.Fallos.Remove($ip)
+        if ($script:Motor.Fallos[$ip] -ge $tope) {
+            $script:Motor.Datos[$ip] = @{ Intentos = $(if ($aCero) { 0 } else { $script:Motor.Fallos[$ip] }); Desde = (ConvertTo-Ms $script:Motor.Ahora); Usuario = $evento.Usuario }
+            $script:Motor.Bloqueos[$ip] = $script:Motor.Ahora + $tiempos[[Math]::Min([int]$script:Motor.Nivel[$ip], $tiempos.Count - 1)]; $script:Motor.Fallos.Remove($ip)
         }
     }
     $script:Motor.Pendientes.Clear()

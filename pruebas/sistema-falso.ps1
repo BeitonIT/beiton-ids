@@ -7,6 +7,7 @@ function New-Falso {
         Servicios = @{}; Programas = @{}; Acceso = $null; Icono = $null; IconoAbierto = $false; Legibles = @(); Auditoria = 1; CarpetasProtegidas = @()
         Propias = @('192.168.1.10', '2001:db8:10:20::5')
         Sesion = [pscustomobject]@{ Tipo = 'Remota'; Direccion = '198.51.100.7' }
+        Seguridad = [pscustomobject]@{ EscritorioRemoto = $true; ExigeNLA = $false; Smb1 = $true; AdministradorActivo = $true }
         Falla = @{}; Llamadas = New-Object Collections.ArrayList
     }
 }
@@ -47,6 +48,7 @@ function Get-SisDireccionesPropias { $script:F.Propias }
 function Get-SisRedesPropias { $script:F.Propias | ForEach-Object { [pscustomobject]@{ Direccion = $_; Prefijo = $(if ($_ -match ':') { 128 } else { 24 }) } } }
 function Set-SisPrograma([string]$Nombre, [string]$Version, [string]$Desinstalador) { Invoke-Falso 'Set-SisPrograma'; $script:F.Programas[$Nombre] = $Desinstalador }
 function Remove-SisPrograma([string]$Nombre) { Invoke-Falso 'Remove-SisPrograma'; $script:F.Programas.Remove($Nombre) }
+function Get-SisSeguridad { $script:F.Seguridad }
 function Get-SisMiSesion { $script:F.Sesion }
 function Get-SisAuditoria([string]$Guid) { Invoke-Falso 'Get-SisAuditoria'; $script:F.Auditoria }
 function Set-SisAuditoria([string]$Guid, [int]$Valor) { Invoke-Falso 'Set-SisAuditoria'; $script:F.Auditoria = $Valor }

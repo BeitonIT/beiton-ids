@@ -48,9 +48,9 @@ static class Icono
     }
 
     // Se lo pide al escritorio, no lo abre él: así Windows pide el permiso de administrador como siempre.
-    static void Abrir(string programa)
+    public static void Abrir(string que)
     {
         string explorador = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        using (Process.Start(new ProcessStartInfo(explorador, "\"" + programa + "\"") { UseShellExecute = false })) { }
+        using (Process.Start(new ProcessStartInfo(explorador, "\"" + que + "\"") { UseShellExecute = false })) { }
     }
 }

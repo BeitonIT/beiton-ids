@@ -31,6 +31,24 @@ protección: el instalador exige de todos modos que las del servidor estén en l
 
 IPBan no trae modo de observación. Aquí se logra con `WhitelistRegex=.`: todo es seguro, se registra y no se bloquea.
 
+## Bloqueo a quien insiste
+
+`BanTime` acepta varios tiempos separados por coma, siempre de menor a mayor; cero es lo más que se puede (9999 días). Cada bloqueo de la misma
+dirección usa el siguiente; después del último, empieza de cero, y también si pasa `ExpireTime` (un día) sin fallar.
+`ResetFailedLoginCountForUnbannedIPAddresses` dice cuándo: con `true` hay que juntar otra vez los intentos, con `false` basta un fallo. **No hay un
+segundo número de intentos.** Con `true`, IPBan también pone en cero la cuenta de la base al bloquear; el panel la toma del registro.
+
+## Servicios
+
+Cada servicio es un grupo de `ipban.config` y puede llevar sus intentos (`FailedLoginThreshold`; 0 = los generales). La cuenta es por dirección,
+sumando todos los servicios. No hay opción para apagar un grupo ni para darle otra duración, y lo que se ponga en `ipban.override.config` se
+**agrega**, no reemplaza. Por eso se cambia `ipban.config`.
+
+**Nunca con IPBan corriendo:** `UpdateConfiguration` lee los dos archivos por separado y, si solo cambió `ipban.config`, arma la configuración sin
+`ipban.override.config`: se pierden las redes seguras y el prefijo hasta que vuelva a leer ese otro archivo. Se detiene, se escribe y se enciende.
+
+No trae FTP, SMTP de Windows, FileMaker ni validación de credenciales de Active Directory (4776), que Cyberarms sí vigilaba.
+
 ## Qué detecta en Windows
 
 - **Escritorio remoto** y otros inicios de sesión de Windows: eventos 4625, 4768 y 6273 del registro de Seguridad. Necesita que

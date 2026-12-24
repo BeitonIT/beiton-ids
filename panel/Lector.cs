@@ -20,6 +20,7 @@ public sealed class Suceso
 {
     public DateTime Cuando;
     public string Que, Direccion, Usuario, Servicio;
+    public long Intentos;     // solo en los bloqueos
 }
 
 public static class Lector
@@ -75,6 +76,14 @@ public static class Lector
 
     static DateTime Fecha(string ms) { return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(long.Parse(ms, CultureInfo.InvariantCulture)).ToLocalTime(); }
 
+    // Null es para siempre: IPBan le pone 27 años.
+    static DateTime? Hasta(string ms)
+    {
+        if (ms == null || ms == "0") return null;
+        var f = Fecha(ms);
+        return f > DateTime.Now.AddYears(20) ? (DateTime?)null : f;
+    }
+
     public static List<Bloqueo> Bloqueos(string archivo)
     {
         var lista = new List<Bloqueo>();
@@ -85,7 +94,7 @@ public static class Lector
             lista.Add(new Bloqueo
             {
                 Direccion = f[0], Servicio = Limpiar(f[1]), Usuario = Limpiar(f[2]), Intentos = long.Parse(f[3], CultureInfo.InvariantCulture),
-                Desde = Fecha(f[4]), Hasta = f[5] == null || f[5] == "0" ? (DateTime?)null : Fecha(f[5])
+                Desde = Fecha(f[4]), Hasta = Hasta(f[5])
             });
         return lista;
     }
@@ -112,8 +121,10 @@ public static class Lector
     {
         new KeyValuePair<string, Regex>("Intento fallido", Patron(@"^Login failure: (?<ip>[^,\s]+), (?<u>.*?), (?<s>[^,]*), \d+, ")),
         new KeyValuePair<string, Regex>("Intento fallido (no se cuenta)", Patron(@"^Login failure, ignoring whitelisted ip address (?<ip>[^,\s]+), (?<u>.*), (?<s>[^,]*), reason: ")),
-        new KeyValuePair<string, Regex>("Bloqueo", Patron(@"^Banning ip address: (?<ip>[^,\s]+), user name: (?<u>.*?), config blacklisted: ")),
+        new KeyValuePair<string, Regex>("Bloqueo", Patron(@"^Banning ip address: (?<ip>[^,\s]+), user name: (?<u>.*?), config blacklisted: (?:True|False), count: (?<n>\d{1,9}),")),
         new KeyValuePair<string, Regex>("Desbloqueo", Patron(@"^Un-banning (?:whitelisted )?ip address (?<ip>[^,\s]+), ")),
+        // Se venció el primer bloqueo; si insiste, el siguiente dura más.
+        new KeyValuePair<string, Regex>("Desbloqueo", Patron(@"^Preparing ip address (?<ip>[^,\s]+) for next ban time ")),
         new KeyValuePair<string, Regex>("Desbloqueo pedido a mano", Patron(@"^Queueing [1-9]\d* ip addresses to unban ")),
         new KeyValuePair<string, Regex>("Entrada correcta", Patron(@"^Login succeeded, address: (?<ip>[^,\s]+), user name: (?<u>.*), source: (?<s>[^,]*)")),
     };
@@ -132,7 +143,7 @@ public static class Lector
                 if (!d.Success) continue;
                 IPAddress ip;
                 if (d.Groups["ip"].Success && !IPAddress.TryParse(d.Groups["ip"].Value, out ip)) return null;
-                return new Suceso { Cuando = cuando, Que = par.Key, Direccion = d.Groups["ip"].Value, Usuario = Limpiar(d.Groups["u"].Value), Servicio = Limpiar(d.Groups["s"].Value) };
+                return new Suceso { Cuando = cuando, Que = par.Key, Direccion = d.Groups["ip"].Value, Usuario = Limpiar(d.Groups["u"].Value), Servicio = Limpiar(d.Groups["s"].Value), Intentos = d.Groups["n"].Success ? long.Parse(d.Groups["n"].Value, CultureInfo.InvariantCulture) : 0 };
             }
         }
         catch (RegexMatchTimeoutException) { }

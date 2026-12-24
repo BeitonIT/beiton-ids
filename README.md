@@ -19,7 +19,7 @@ todavía no se ha comprobado en un servidor real.
 powershell -NoProfile -ExecutionPolicy Bypass -File pruebas\correr.ps1
 ```
 
-Tardan unos 15 segundos, no piden permisos y no tocan el firewall, los servicios ni la auditoría del equipo. Las de las ventanas compilan el instalador y el panel con el Windows
+Tardan unos 30 segundos, no piden permisos y no tocan el firewall, los servicios ni la auditoría del equipo. Las de las ventanas compilan el instalador y el panel con el Windows
 falso dentro y los abren fuera de la pantalla. El motor de las pruebas
 es una **imitación** de IPBan: comprueban este paquete, no IPBan ni las llamadas reales a Windows de `sistema.ps1`.
 

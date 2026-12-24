@@ -107,6 +107,25 @@ function Get-SisMiSesion {
     [pscustomobject]@{ Tipo = 'Desconocida'; Direccion = $null }
 }
 
+function Get-SisSeguridad {
+    # Cómo está el equipo, para los consejos. Lo que no se pueda leer queda en $null.
+    $valor = { param($clave, $nombre) try { (Get-ItemProperty -LiteralPath $clave -Name $nombre -ErrorAction Stop).$nombre } catch { $null } }
+    $terminal = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    $directiva = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'      # la directiva manda sobre lo local
+    $cerrado = & $valor $directiva 'fDenyTSConnections'; if ($null -eq $cerrado) { $cerrado = & $valor $terminal 'fDenyTSConnections' }
+    $nla = & $valor $directiva 'UserAuthentication'; if ($null -eq $nla) { $nla = & $valor "$terminal\WinStations\RDP-Tcp" 'UserAuthentication' }
+    $smb1 = $null; try { $smb1 = [bool](Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol } catch { $smb1 = $null }
+    $admin = $null
+    try {
+        $cuenta = Get-CimInstance -ClassName Win32_UserAccount -Filter "LocalAccount=True AND SID LIKE 'S-1-5-21-%-500'" -OperationTimeoutSec 30 -ErrorAction Stop
+        $admin = [bool](@($cuenta | Where-Object { -not $_.Disabled }).Count)
+    } catch { $admin = $null }
+    [pscustomobject]@{
+        EscritorioRemoto = $(if ($null -ne $cerrado) { $cerrado -eq 0 }); ExigeNLA = $(if ($null -ne $nla) { $nla -ne 0 })
+        Smb1 = $smb1; AdministradorActivo = $admin
+    }
+}
+
 function Get-SisAuditoria([string]$Guid) {
     $archivo = Join-Path ([IO.Path]::GetTempPath()) ("beitonids-" + [Guid]::NewGuid().ToString('N') + '.csv')
     try {

@@ -12,7 +12,7 @@ Requisitos: Windows 10 (1607), 11 o Server 2016 o posterior, de 64 bits, con el 
 
 ## 2. Instalar (no bloquea a nadie)
 
-Doble clic en `Beiton-IDS-Instalar-0.4.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
+Doble clic en `Beiton-IDS-Instalar-0.5.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
 editor es desconocido.
 
 La ventana ya trae la red del equipo y la dirección desde la que estás conectado. Agrega las que falten, marca la casilla y presiona
@@ -44,7 +44,9 @@ Menú Inicio → **Beiton IDS**. Solo se abre en el propio equipo y pide permiso
 - **Avisos:** cada bloqueo y desbloqueo, con un contador de los nuevos en el menú. Todo se queda en el equipo: no se manda nada por correo ni por internet.
 - **Registro:** lo que ha pasado, con buscador. Muestra a lo más los últimos 1000 renglones; el archivo completo es `C:\Program Files\BeitonIDS\motor\logfile.txt`.
 - **Redes seguras:** las que nunca se bloquean. No se guarda si falta la red del equipo o la dirección desde la que estás conectado.
-- **Ajustes:** observar o bloquear, cuántos intentos y por cuánto tiempo.
+- **Servicios:** por dónde se vigila (Escritorio remoto, SQL Server, VPN, correo…). Cada uno se apaga o lleva sus propios intentos. Al guardar, el servicio se reinicia en unos segundos; los bloqueos no se sueltan.
+- **Ajustes:** observar o bloquear, cuántos intentos y por cuánto tiempo. **Bloquear más tiempo a quien insiste** es un segundo bloqueo, en horas o para siempre, para quien vuelve a fallar al terminar el primero: al juntar otra vez los intentos, o al primer fallo.
+- **Sugerencias:** lo que conviene mejorar en el equipo; solo revisa, no cambia nada. Abajo, un buzón para escribir a Beiton: abre tu correo con el mensaje y tú lo envías.
 
 **El icono junto al reloj** sale solo cuando entra un administrador y avisa de cada bloqueo, aunque el panel esté cerrado. Windows puede guardarlo en
 la flecha «^»; arrástralo a la barra para verlo siempre. Con un clic abre el panel. Si lo cierras, vuelve la próxima vez que entres.
@@ -100,6 +102,9 @@ local no sirve: IPBan no cuenta las direcciones privadas.
 | 2b | Desbloquearla desde el panel | Se suelta en menos de medio minuto y desde fuera se puede volver a entrar | |
 | 2c | Con el panel cerrado, provocar otro bloqueo | El icono junto al reloj avisa; al darle clic, Windows pide permiso y abre el panel | |
 | 3 | Esperar 5 minutos | Se suelta sola | |
+| 3b | Volver a fallar 5 veces con esa dirección | Se bloquea otra vez, ahora por las horas de «quien insiste» | |
+| 3c | En Servicios, poner 3 intentos a Escritorio remoto y guardar | El servicio reinicia, los bloqueos siguen y bloquea al tercer intento | |
+| 3d | En Sugerencias, «Abrir en mi correo» y el enlace beiton.mx | Se abren el correo y el navegador | |
 | 4 | 10 intentos fallidos desde una red segura **pública** | Nunca se bloquea | |
 | 5 | Lo mismo por IPv6, si el servidor lo tiene | Igual que en IPv4 | |
 | 6 | Reiniciar con un bloqueo vigente | El bloqueo sigue, y el icono sale al entrar | |
