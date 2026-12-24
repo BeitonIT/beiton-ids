@@ -1,5 +1,9 @@
 # Beiton IDS
 
+[![Descargar para Windows](docs/descargar.svg)](https://github.com/BeitonIT/beiton-ids/releases/download/v0.6.0/Beiton-IDS-Instalar-0.6.0.exe)
+
+Versión 0.6.0 beta · 15 MB · un solo archivo, se instala con doble clic. El botón verde «Code» de GitHub baja el código, no el instalador.
+
 > **Fase beta: puede contener errores.** Todavía no se ha comprobado en un servidor real. Pruébalo primero en un equipo que no sea crítico y al que
 > puedas entrar de otra forma.
 
@@ -16,7 +20,8 @@ el propio equipo y usa [IPBan](https://github.com/DigitalRuby/IPBan) como motor.
 
 ## Cómo se instala
 
-1. Descarga el instalador y ábrelo con doble clic. Todavía no va firmado, así que Windows avisa que el editor es desconocido.
+1. [Descarga el instalador](https://github.com/BeitonIT/beiton-ids/releases/download/v0.6.0/Beiton-IDS-Instalar-0.6.0.exe) y ábrelo con doble clic. Todavía no va firmado, así que Windows avisa que el editor es desconocido:
+   presiona **Más información** y luego **Ejecutar de todas formas**.
 2. Escribe las redes desde donde administras el equipo.
 3. Empieza en observación, sin bloquear a nadie. Cuando estés listo, activa el bloqueo en Ajustes.
 
