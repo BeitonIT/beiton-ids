@@ -1,0 +1,119 @@
+﻿# Beiton IDS: lo único que toca Windows. Cada función hace una sola cosa; las decisiones van en nucleo.ps1.
+
+function Test-SisAdministrador {
+    ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-SisEquipo { [pscustomobject]@{ Compilacion = [Environment]::OSVersion.Version.Build; Es64 = [Environment]::Is64BitOperatingSystem -and [Environment]::Is64BitProcess } }
+
+function Get-SisPerfilesFirewall {
+    # ActiveStore trae lo que de verdad se aplica, con las directivas del dominio.
+    Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop | ForEach-Object {
+        [pscustomobject]@{ Nombre = "$($_.Name)"; Activo = "$($_.Enabled)" -eq 'True'; PermiteReglasLocales = "$($_.AllowLocalFirewallRules)" -ne 'False' }
+    }
+}
+
+function Get-SisReglas {
+    # Se leen todas y se filtra aquí: buscar por nombre da error cuando no hay, y ese error taparía uno de verdad.
+    Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop |
+        Where-Object { $_.DisplayName -like 'BeitonIDS_*' -or $_.DisplayName -like 'IPBan_*' } | ForEach-Object {
+            [pscustomobject]@{
+                Id          = $_.Name
+                Nombre      = $_.DisplayName
+                Grupo       = $_.Group
+                Accion      = "$($_.Action)"
+                Direcciones = @(($_ | Get-NetFirewallAddressFilter -ErrorAction Stop).RemoteAddress)
+            }
+        }
+}
+
+function Remove-SisRegla([string]$Id) { Remove-NetFirewallRule -PolicyStore PersistentStore -Name $Id -ErrorAction Stop }
+
+function Get-SisServicio([string]$Nombre) {
+    $s = Get-CimInstance -ClassName Win32_Service -Filter "Name='$Nombre'" -OperationTimeoutSec 30 -ErrorAction Stop
+    if (-not $s) { return $null }
+    $memoria = $null; $cpu = $null
+    if ($s.ProcessId) {
+        $p = Get-Process -Id $s.ProcessId -ErrorAction SilentlyContinue
+        if ($p) { $memoria = [Math]::Round($p.WorkingSet64 / 1MB, 1); $cpu = [Math]::Round($p.TotalProcessorTime.TotalSeconds, 1) }
+    }
+    [pscustomobject]@{ Estado = $s.State; Inicio = $s.StartMode; ProcesoId = $s.ProcessId; Cuenta = $s.StartName; MemoriaMB = $memoria; CpuSegundos = $cpu }
+}
+
+function Invoke-SisPrograma([string]$Programa, [string[]]$Argumentos) {
+    $salida = & (Join-Path $env:SystemRoot "System32\$Programa") @Argumentos
+    if ($LASTEXITCODE -ne 0) { throw "$Programa terminó con error ${LASTEXITCODE}: $($salida -join ' ')" }
+    $salida
+}
+
+function New-SisServicio([string]$Nombre, [string]$Ejecutable, [string]$CarpetaExtraccion) {
+    # Corre como SYSTEM porque IPBan necesita leer el registro de Seguridad y cambiar el firewall.
+    [void](New-Service -Name $Nombre -BinaryPathName "`"$Ejecutable`"" -DisplayName 'Beiton IDS' `
+        -Description 'Bloquea en el firewall las direcciones con muchos intentos fallidos de entrar. Motor: IPBan.' -StartupType Automatic -ErrorAction Stop)
+    # .NET saca sus bibliotecas aquí y no en Windows\Temp, para que al desinstalar no quede nada.
+    [void](New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Nombre" -Name Environment -PropertyType MultiString `
+        -Value @("DOTNET_BUNDLE_EXTRACT_BASE_DIR=$CarpetaExtraccion") -ErrorAction Stop)
+    [void](Invoke-SisPrograma 'sc.exe' @('config', $Nombre, 'start=', 'delayed-auto'))
+    [void](Invoke-SisPrograma 'sc.exe' @('failure', $Nombre, 'reset=', '9999', 'actions=', 'restart/60000/restart/60000/restart/60000'))
+}
+
+function Set-SisInicioServicio([string]$Nombre, [string]$Inicio) { [void](Invoke-SisPrograma 'sc.exe' @('config', $Nombre, 'start=', $Inicio)) }
+
+function Start-SisServicio([string]$Nombre, [int]$Segundos) {
+    $s = Get-Service -Name $Nombre -ErrorAction Stop
+    if ($s.Status -ne 'Running') { $s.Start(); $s.WaitForStatus('Running', [TimeSpan]::FromSeconds($Segundos)) }
+}
+
+function Stop-SisServicio([string]$Nombre, [int]$Segundos) {
+    $s = Get-Service -Name $Nombre -ErrorAction Stop
+    if ($s.Status -eq 'Stopped') { return }
+    # Se guarda el proceso antes de pedir el cierre, para terminar ese y no otro si no responde.
+    $proceso = (Get-SisServicio $Nombre).ProcesoId
+    try { $s.Stop(); $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds($Segundos)) }
+    catch {
+        if (-not $proceso) { throw }
+        Stop-Process -Id $proceso -Force -ErrorAction Stop
+        $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15))
+    }
+}
+
+function Remove-SisServicio([string]$Nombre) { [void](Invoke-SisPrograma 'sc.exe' @('delete', $Nombre)) }
+
+function Get-SisDireccionesPropias {
+    Get-NetIPAddress -AddressState Preferred -ErrorAction Stop |
+        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -ne '::1' -and $_.IPAddress -notlike 'fe80:*' -and $_.IPAddress -notlike '169.254.*' } |
+        ForEach-Object { $_.IPAddress }
+}
+
+function Get-SisMiSesion {
+    # Windows anota de qué dirección llegó cada sesión: 21 entrada, 25 reconexión.
+    $numero = (Get-Process -Id $PID).SessionId
+    $consulta = "*[System[(EventID=21 or EventID=25)] and UserData/*[SessionID='$numero']]"
+    $direccion = $null
+    try {
+        $evento = Get-WinEvent -LogName 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational' -FilterXPath $consulta -MaxEvents 1 -ErrorAction Stop
+        $nodo = ([xml]$evento.ToXml()).SelectSingleNode("//*[local-name()='Address']")
+        if ($nodo) { $direccion = $nodo.InnerText.Trim() }
+    } catch { $direccion = $null }
+    $ip = $null
+    if ($direccion -and [Net.IPAddress]::TryParse(($direccion -split '%')[0], [ref]$ip)) { return [pscustomobject]@{ Tipo = 'Remota'; Direccion = $direccion } }
+    if ($env:SESSIONNAME -eq 'Console') { return [pscustomobject]@{ Tipo = 'Local'; Direccion = $null } }
+    [pscustomobject]@{ Tipo = 'Desconocida'; Direccion = $null }
+}
+
+function Get-SisAuditoria([string]$Guid) {
+    $archivo = Join-Path ([IO.Path]::GetTempPath()) ("beitonids-" + [Guid]::NewGuid().ToString('N') + '.csv')
+    try {
+        [void](Invoke-SisPrograma 'auditpol.exe' @('/backup', "/file:$archivo"))
+        ConvertFrom-RespaldoAuditoria (Get-Content -LiteralPath $archivo) $Guid
+    } finally { Remove-Item -LiteralPath $archivo -Force -ErrorAction SilentlyContinue }
+}
+
+function Set-SisAuditoria([string]$Guid, [int]$Valor) {
+    $si = @{ $true = 'enable'; $false = 'disable' }
+    [void](Invoke-SisPrograma 'auditpol.exe' @('/set', "/subcategory:$Guid", "/success:$($si[[bool]($Valor -band 1)])", "/failure:$($si[[bool]($Valor -band 2)])"))
+}
+
+function Protect-SisCarpeta([string]$Ruta) {
+    [void](Invoke-SisPrograma 'icacls.exe' @($Ruta, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'))
+}

@@ -1,0 +1,11 @@
+# Redes seguras de Beiton IDS: nunca se bloquean.
+# Una por renglón: una dirección o una red (CIDR). Lo que va después de # es un comentario.
+# Tienen que estar:
+#   1. La red local del servidor.
+#   2. Las direcciones desde donde se administra (oficina, VPN, casa).
+# Mientras este archivo no tenga redes, no se puede instalar.
+#
+# Ejemplos (quita el # del principio y pon las tuyas):
+# 192.168.1.0/24        # red local
+# 203.0.113.25          # oficina
+# 2001:db8:10:20::/64   # oficina, IPv6

@@ -1,0 +1,352 @@
+﻿# Corre todas las pruebas con un Windows falso:  powershell -NoProfile -ExecutionPolicy Bypass -File pruebas\correr.ps1
+# No instala nada, no pide permisos y no lee ni cambia el firewall, los servicios ni la auditoría del equipo.
+# Sin -Parte corre las partes a la vez, cada una en su proceso y con su carpeta temporal.
+param([ValidateSet('', 'redes', 'instalar', 'bloquear', 'quitar')][string]$Parte = '')
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+if (-not $Parte) {
+    $procesos = @()
+    $malas = 0
+    try {
+        foreach ($p in 'redes', 'instalar', 'bloquear', 'quitar') {
+            $inicio = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Parte $p"
+            $inicio.UseShellExecute = $false; $inicio.CreateNoWindow = $true; $inicio.RedirectStandardOutput = $true
+            $inicio.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
+            $proceso = [Diagnostics.Process]::Start($inicio)
+            $procesos += [pscustomobject]@{ Parte = $p; Proceso = $proceso; Salida = $proceso.StandardOutput.ReadToEndAsync() }
+        }
+        $limite = [DateTime]::UtcNow.AddSeconds(120)
+        foreach ($x in $procesos) {
+            $resta = [Math]::Max(1, ($limite - [DateTime]::UtcNow).TotalMilliseconds)
+            if (-not $x.Proceso.WaitForExit([int]$resta)) { Write-Host "MAL   la parte $($x.Parte) no terminó a tiempo"; $malas++; continue }
+            Write-Host $x.Salida.Result
+            if ($x.Proceso.ExitCode -ne 0) { $malas++ }
+        }
+    } finally { foreach ($x in $procesos) { if (-not $x.Proceso.HasExited) { $x.Proceso.Kill() } } }
+    if ($malas) { Write-Host "FALLARON $malas partes"; exit 1 }
+    Write-Host 'Todas las partes bien'
+    exit 0
+}
+$raiz = Split-Path $PSScriptRoot -Parent
+$paquete = Join-Path $raiz 'paquete'
+$temporal = Join-Path ([IO.Path]::GetTempPath()) ('beitonids-pruebas-' + [Guid]::NewGuid().ToString('N'))
+$script:RutaBase = Join-Path $temporal 'BeitonIDS'
+$script:EsperaMaxima = 2
+. (Join-Path $PSScriptRoot 'sistema-falso.ps1')
+. (Join-Path $PSScriptRoot 'motor-falso.ps1')
+. (Join-Path $paquete 'nucleo.ps1')
+
+$script:Bien = 0; $script:Mal = @()
+function Assert-Que($Condicion, [string]$Que) { if (-not $Condicion) { throw $Que } }
+function Assert-Falla([scriptblock]$Bloque, [string]$Texto) {
+    $mensaje = $null
+    try { [void](& $Bloque) } catch { $mensaje = $_.Exception.Message }
+    if ($null -eq $mensaje) { throw "debía fallar con '$Texto' y no falló" }
+    if ($mensaje -notlike "*$Texto*") { throw "falló con otro mensaje: $mensaje" }
+}
+function Prueba([string]$Titulo, [scriptblock]$Bloque) {
+    New-Falso; New-MotorFalso
+    if (Test-Path -LiteralPath $temporal) { Remove-Item -LiteralPath $temporal -Recurse -Force }
+    [void](New-Item -ItemType Directory -Path $temporal)
+    try { & $Bloque; $script:Bien++; Write-Host "  bien  $Titulo" }
+    catch { $script:Mal += $Titulo; Write-Host "  MAL   $Titulo`n        $($_.Exception.Message)`n        $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red }
+}
+
+$listaBuena = "192.168.1.0/24 # local`n2001:db8:10:20::/64`n198.51.100.7   # quien administra`n"
+function New-Escenario([string]$Lista = $listaBuena) {
+    # Copia del paquete con un "IPBan" vacío y su huella, para que Install-IDS corra completo.
+    $copia = Join-Path $temporal 'paquete'
+    Copy-Item -LiteralPath $paquete -Destination $copia -Recurse
+    $contenido = Join-Path $temporal 'contenido'
+    [void](New-Item -ItemType Directory -Path $contenido)
+    [IO.File]::WriteAllText((Join-Path $contenido 'DigitalRuby.IPBan.exe'), 'no es un programa')
+    [IO.File]::WriteAllText((Join-Path $contenido 'ipban.config'), '<configuration/>')
+    $zip = Join-Path $temporal 'ipban.zip'
+    Compress-Archive -Path (Join-Path $contenido '*') -DestinationPath $zip
+    $fijo = @{ version = '4.1.0'; origen = 'prueba'; bytes = (Get-Item $zip).Length; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() }
+    [IO.File]::WriteAllText((Join-Path $copia 'ipban.json'), ($fijo | ConvertTo-Json))
+    $redes = Join-Path $temporal 'redes.txt'
+    [IO.File]::WriteAllText($redes, $Lista)
+    @{ Paquete = $copia; Zip = $zip; Redes = $redes; TengoOtraEntrada = $true }
+}
+function Install-Prueba { $e = New-Escenario; Install-IDS @e }
+function Get-Bloqueadas { @((Get-EstadoIDS).Bloqueadas) }
+function Send-Intentos([string]$Ip, [int]$Veces = 5) { 1..$Veces | ForEach-Object { Send-Evento4625 $Ip } }
+
+try {
+    if ($Parte -eq 'redes') {
+    Write-Host 'Archivos'
+    Prueba 'todos los scripts se entienden y llevan BOM (acentos en PowerShell 5.1)' {
+        foreach ($a in Get-ChildItem $paquete, $PSScriptRoot -Filter *.ps1) {
+            $errores = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($a.FullName, [ref]$null, [ref]$errores)
+            Assert-Que (-not $errores) "$($a.Name): $($errores | Select-Object -First 1)"
+            $b = [IO.File]::ReadAllBytes($a.FullName)
+            Assert-Que ($b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) "$($a.Name) no lleva BOM"
+        }
+    }
+    Prueba 'el sistema falso tiene las mismas funciones y parámetros que el real' {
+        function Get-Firmas([string]$Ruta) {
+            $arbol = [Management.Automation.Language.Parser]::ParseFile($Ruta, [ref]$null, [ref]$null)
+            $arbol.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -like '*-Sis*' -and $n.Name -ne 'Invoke-SisPrograma' }, $true) |
+                ForEach-Object { "$($_.Name)($(@($_.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ','))" } | Sort-Object
+        }
+        $reales = Get-Firmas (Join-Path $paquete 'sistema.ps1'); $falsas = Get-Firmas (Join-Path $PSScriptRoot 'sistema-falso.ps1')
+        Assert-Que (($reales -join ';') -eq ($falsas -join ';')) "distintas: $(Compare-Object $reales $falsas | Out-String)"
+    }
+    Prueba 'nada del paquete descarga ni manda datos' {
+        $texto = (Get-ChildItem $paquete -Include *.ps1, *.cmd -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+        Assert-Que ($texto -notmatch 'Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|Start-BitsTransfer|Invoke-Expression|\biex\b|curl') 'hay una descarga'
+    }
+    }
+
+    if ($Parte -eq 'redes') {
+    Write-Host 'Redes seguras'
+    Prueba 'rechaza listas vacías, nombres, redes mal escritas y demasiado amplias' {
+        $ruta = Join-Path $temporal 'x.txt'
+        [IO.File]::WriteAllText($ruta, "# nada`n`n"); Assert-Falla { Read-RedesSeguras $ruta } 'vacía'
+        foreach ($mala in '0.0.0.0/0', '::/0', '10.0.0.0/7', '2001:db8::/31', 'oficina.ejemplo.com', '192.168.1.5/24', '1.2.3', '1.2.3.256', '010.1.1.1',
+            '1.2.3.4/33', '1.2.3.4/', '1.2.3.4/8/8', '::ffff:1.2.3.4', 'fe80::1%4', '127.0.0.1', '::1', '1.2.3.4-1.2.3.9', '*', '.*') {
+            [IO.File]::WriteAllText($ruta, $mala); Assert-Falla { Read-RedesSeguras $ruta } 'Renglón 1'
+        }
+    }
+    Prueba 'la lista de ejemplo del paquete no deja instalar' { Assert-Falla { Read-RedesSeguras (Join-Path $paquete 'redes-seguras.txt') } 'vacía' }
+    Prueba 'IPv4: la expresión acepta justo la red, en todos los prefijos' {
+        $azar = New-Object Random 7
+        foreach ($prefijo in 8..32) {
+            $bytes = New-Object byte[] 4; $azar.NextBytes($bytes); $bytes[0] = [byte](1 + $azar.Next(120))
+            for ($bit = $prefijo; $bit -lt 32; $bit++) { $i = [Math]::Floor($bit / 8); $bytes[$i] = [byte]($bytes[$i] -band (255 -bxor (128 -shr ($bit % 8)))) }
+            $red = ConvertTo-RedSegura ("$($bytes -join '.')/$prefijo")
+            $regex = Get-RegexRedes @($red)
+            for ($n = 0; $n -lt 60; $n++) {
+                $otra = New-Object byte[] 4; $azar.NextBytes($otra)
+                if ($n % 2) { for ($i = 0; $i -lt 4; $i++) { if (8 * $i -lt $prefijo) { $otra[$i] = $bytes[$i] } } ; if ($n % 4 -eq 3) { $k = $azar.Next(32); $j = [Math]::Floor($k / 8); $otra[$j] = [byte]($otra[$j] -bxor (128 -shr ($k % 8))) } }
+                $texto = $otra -join '.'
+                Assert-Que (($texto -match $regex) -eq (Test-EnRedes $texto @($red))) "$texto en $($red.Texto)"
+            }
+        }
+        Assert-Que ('192.168.1.255' -match (Get-RegexRedes @(ConvertTo-RedSegura '192.168.1.0/24'))) 'último de la red'
+        Assert-Que ('192.168.10.1' -notmatch (Get-RegexRedes @(ConvertTo-RedSegura '192.168.1.0/24'))) 'vecina parecida'
+        Assert-Que ('1192.168.1.1' -notmatch (Get-RegexRedes @(ConvertTo-RedSegura '192.168.1.0/24'))) 'anclada al inicio'
+        Assert-Que ('192x168x1x1' -notmatch (Get-RegexRedes @(ConvertTo-RedSegura '192.168.1.0/24'))) 'puntos literales'
+    }
+    Prueba 'IPv6: la expresión acepta justo la red, con ceros y "::" en cualquier lugar' {
+        $azar = New-Object Random 11
+        foreach ($prefijo in 32, 36, 44, 47, 48, 52, 56, 60, 61, 64, 65, 80, 96, 112, 120, 127, 128) {
+            foreach ($vuelta in 1..3) {
+                $bytes = New-Object byte[] 16; $azar.NextBytes($bytes); $bytes[0] = 0x20
+                foreach ($g in 1..7) { if ($azar.Next(2)) { $bytes[2 * $g] = 0; $bytes[2 * $g + 1] = 0 } }
+                for ($bit = $prefijo; $bit -lt 128; $bit++) { $i = [Math]::Floor($bit / 8); $bytes[$i] = [byte]($bytes[$i] -band (255 -bxor (128 -shr ($bit % 8)))) }
+                $red = ConvertTo-RedSegura ("$(New-Object Net.IPAddress (, $bytes))/$prefijo")
+                $regex = New-Object Text.RegularExpressions.Regex (Get-RegexRedes @($red)), 'IgnoreCase, CultureInvariant'
+                for ($n = 0; $n -lt 40; $n++) {
+                    $otra = New-Object byte[] 16; $azar.NextBytes($otra)
+                    foreach ($g in 0..7) { switch ($azar.Next(4)) { 0 { $otra[2 * $g] = 0; $otra[2 * $g + 1] = 0 } 1 { $otra[2 * $g] = 0 } } }
+                    for ($bit = 0; $bit -lt $prefijo; $bit++) { $i = [Math]::Floor($bit / 8); $m = 128 -shr ($bit % 8); $otra[$i] = [byte](($otra[$i] -band (255 -bxor $m)) -bor ($bytes[$i] -band $m)) }
+                    if ($n % 3 -eq 2) { $k = $azar.Next(128); $j = [Math]::Floor($k / 8); $otra[$j] = [byte]($otra[$j] -bxor (128 -shr ($k % 8))) }
+                    $texto = (New-Object Net.IPAddress (, $otra)).ToString()
+                    Assert-Que ($regex.IsMatch($texto) -eq (Test-EnRedes $texto @($red))) "$texto en $($red.Texto)"
+                }
+            }
+        }
+    }
+    }
+
+    if ($Parte -eq 'instalar') {
+    Write-Host 'Instalar'
+    Prueba 'instala en observación, protege la carpeta y anota cómo estaba la auditoría' {
+        Install-Prueba
+        $e = Get-EstadoIDS
+        Assert-Que ($e.Modo -like 'Observación*') $e.Modo
+        Assert-Que (-not $e.Problemas) "$($e.Problemas)"
+        Assert-Que ($script:F.Auditoria -eq 3) 'auditoría'
+        Assert-Que ($script:F.CarpetasProtegidas -contains $script:RutaBase) 'permisos'
+        Assert-Que ($script:F.Reglas.Count -eq 0) 'no crea reglas'
+    }
+    Prueba 'no cambia nada si falta la otra entrada, el permiso, la lista o tu dirección' {
+        $e = New-Escenario
+        $sin = $e.Clone(); $sin.Remove('TengoOtraEntrada'); Assert-Falla { Install-IDS @sin } 'consola'
+        $script:F.Admin = $false; Assert-Falla { Install-IDS @e } 'administrador'; $script:F.Admin = $true
+        $script:F.Sesion.Direccion = '198.51.100.8'; Assert-Falla { Install-IDS @e } '198.51.100.8'
+        $script:F.Sesion = [pscustomobject]@{ Tipo = 'Desconocida' }; Assert-Falla { Install-IDS @e } '-MiDireccion'
+        $script:F.Sesion = [pscustomobject]@{ Tipo = 'Local' }; $script:F.Propias += '10.9.8.7'; Assert-Falla { Install-IDS @e } '10.9.8.7'
+        Assert-Que (-not (Test-Path $script:RutaBase)) 'creó la carpeta'
+        Assert-Que ($script:F.Servicios.Count -eq 0 -and $script:F.Auditoria -eq 1) 'cambió algo'
+    }
+    Prueba 'no instala encima de otro IPBan ni con el firewall apagado o mandado por directiva' {
+        $e = New-Escenario
+        $script:F.Servicios['IPBAN'] = [pscustomobject]@{ Estado = 'Running' }; Assert-Falla { Install-IDS @e } 'IPBAN'; $script:F.Servicios.Clear()
+        Add-ReglaFalsa 'IPBan_0' 'IPBan' 'Block' '1.2.3.4'; Assert-Falla { Install-IDS @e } 'IPBan_0'; $script:F.Reglas.Clear()
+        $script:F.Perfiles[2].Activo = $false; Assert-Falla { Install-IDS @e } 'apagado'; $script:F.Perfiles[2].Activo = $true
+        $script:F.Perfiles[0].PermiteReglasLocales = $false; Assert-Falla { Install-IDS @e } 'directiva'
+    }
+    Prueba 'no instala un archivo de IPBan cambiado, aunque mida lo mismo' {
+        $e = New-Escenario
+        $b = [IO.File]::ReadAllBytes($e.Zip); $b[40] = $b[40] -bxor 1; [IO.File]::WriteAllBytes($e.Zip, $b)
+        Assert-Falla { Install-IDS @e } 'SHA-256'
+        [IO.File]::AppendAllText($e.Zip, 'x'); Assert-Falla { Install-IDS @e } 'mide'
+    }
+    foreach ($donde in 'Protect-SisCarpeta', 'Set-SisAuditoria', 'New-SisServicio', 'Start-SisServicio') {
+        Prueba "si falla $donde, deja el servidor como estaba" {
+            $e = New-Escenario; $script:F.Falla[$donde] = $true
+            Assert-Falla { Install-IDS @e } "falla simulada en $donde"
+            Assert-Que (-not (Test-Path $script:RutaBase)) 'quedó la carpeta'
+            Assert-Que ($script:F.Servicios.Count -eq 0) 'quedó el servicio'
+            if ($donde -ne 'Set-SisAuditoria') { Assert-Que ($script:F.Auditoria -eq 1) 'quedó la auditoría' }
+        }
+    }
+    }
+
+    if ($Parte -eq 'instalar') {
+    Write-Host 'Configuración que recibe IPBan'
+    Prueba 'nada sale del servidor, nada se ejecuta y ninguna regla abre puertos' {
+        Install-Prueba; Enable-Bloqueo -Confirmo
+        $a = Read-AjustesIPBan (Get-Rutas).Ajustes
+        Assert-Que ($a['UseDefaultBannedIPAddressHandler'] -eq 'false') 'envío a ipban.com'
+        foreach ($k in 'IPThreatApiKey', 'FirewallUriRules', 'GetUrlUpdate', 'GetUrlStart', 'GetUrlStop', 'GetUrlConfig', 'ProcessToRunOnBan', 'ProcessToRunOnUnban', 'ProcessToRunOnSuccessfulLogin', 'FirewallRules', 'Whitelist') {
+            Assert-Que ($a.ContainsKey($k) -and $a[$k] -eq '') "$k debe ir vacío"
+        }
+        Assert-Que ($a['ProcessInternalIPAddresses'] -eq 'false') 'redes privadas'
+        Assert-Que ($a['FirewallRulePrefix'] -cmatch '^[A-Za-z0-9_]+$') 'prefijo'
+    }
+    Prueba 'la duración se escribe en días:horas:minutos:segundos' {
+        foreach ($par in @(5, '00:00:05:00'), @(60, '00:01:00:00'), @(1500, '01:01:00:00'), @(43200, '30:00:00:00')) {
+            $x = New-Object Xml.XmlDocument; $x.LoadXml((New-AjustesIPBan 'a' $par[0] 5))
+            Assert-Que ($x.SelectSingleNode("//add[@key='BanTime']").GetAttribute('value') -eq $par[1]) "$($par[0]) minutos"
+        }
+    }
+    }
+
+    if ($Parte -eq 'bloquear') {
+    Write-Host 'Detectar y bloquear (con la imitación de IPBan)'
+    Prueba 'en observación no bloquea a nadie, con cualquier cantidad de intentos' {
+        Install-Prueba; Send-Intentos '8.8.4.4' 500; Send-Intentos '2a00:1450::9' 500; Invoke-CicloFalso
+        Assert-Que ((Get-Bloqueadas).Count -eq 0) 'bloqueó'
+        Assert-Que ($script:Motor.Ignorados -eq 1000) 'no los registró'
+    }
+    Prueba 'activar pide confirmar y vuelve a revisar tu dirección' {
+        Install-Prueba
+        Assert-Falla { Enable-Bloqueo } '-Confirmo'
+        $script:F.Sesion.Direccion = '8.8.8.8'; Assert-Falla { Enable-Bloqueo -Confirmo } '8.8.8.8'
+        Assert-Que ((Get-EstadoIDS).Modo -like 'Observación*') 'se activó'
+    }
+    Prueba 'bloquea al quinto intento, no al cuarto, en IPv4 e IPv6' {
+        Install-Prueba; Enable-Bloqueo -Confirmo
+        Send-Intentos '8.8.4.4' 4; Send-Intentos '2a00:1450::9' 4; Invoke-CicloFalso; Assert-Que ((Get-Bloqueadas).Count -eq 0) 'antes de tiempo'
+        Send-Intentos '8.8.4.4' 1; Send-Intentos '2a00:1450::9' 1; Invoke-CicloFalso
+        Assert-Que (((Get-Bloqueadas) -join ',') -eq '2a00:1450::9,8.8.4.4') "$(Get-Bloqueadas)"
+    }
+    Prueba 'ráfaga: 1500 direcciones IPv4 e IPv6 mezcladas, y quitar todo en varias reglas' {
+        Install-Prueba; Enable-Bloqueo -Confirmo
+        foreach ($vuelta in 1..5) { foreach ($n in 0..749) { Send-Evento4625 "45.10.$([Math]::Floor($n / 250)).$($n % 250)"; Send-Evento4625 ('2a00:1450::{0:x}' -f ($n + 1)) } }
+        Invoke-CicloFalso
+        $e = Get-EstadoIDS
+        Assert-Que ($e.Bloqueadas.Count -eq 1500 -and $e.Reglas.Count -eq 2) "$($e.Bloqueadas.Count) en $($e.Reglas.Count) reglas"
+        Clear-Bloqueos; Assert-Que ($script:F.Reglas.Count -eq 0) 'quedaron reglas'
+    }
+    Prueba 'una red segura con miles de fallos nunca se bloquea' {
+        Install-Prueba; Enable-Bloqueo -Confirmo
+        foreach ($ip in '192.168.1.77', '198.51.100.7', '2001:db8:10:20::', '2001:db8:10:20::1', '2001:db8:10:20:a:0:0:1', '::ffff:198.51.100.7') { Send-Intentos $ip 1000 }
+        Invoke-CicloFalso
+        Assert-Que ((Get-Bloqueadas).Count -eq 0) "bloqueó $(Get-Bloqueadas)"
+    }
+    Prueba 'el nombre de usuario de un atacante no cambia nada' {
+        Install-Prueba; Enable-Bloqueo -Confirmo
+        foreach ($u in '198.51.100.7', '<x>&"', "a`r`n198.51.100.7", '$(calc)', "'; --") { Send-Evento4625 '8.8.4.4' $u }
+        Invoke-CicloFalso; Assert-Que (((Get-Bloqueadas) -join ',') -eq '8.8.4.4') "$(Get-Bloqueadas)"
+    }
+    Prueba 'suelta la dirección al vencer el plazo' {
+        Install-Prueba; Enable-Bloqueo -Confirmo -MinutosBloqueo 5
+        Send-Intentos '8.8.4.4'; Invoke-CicloFalso
+        Invoke-CicloFalso 280; Assert-Que ((Get-Bloqueadas).Count -eq 1) 'la soltó antes'
+        Invoke-CicloFalso 21; Assert-Que ((Get-Bloqueadas).Count -eq 0) 'no la soltó'
+        Assert-Que ($script:F.Reglas.Count -eq 0) 'quedó la regla'
+    }
+    Prueba 'al reiniciar conserva los bloqueos vigentes' {
+        Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
+        Stop-SisServicio 'BeitonIDS' 1; $script:F.Reglas.Clear(); Start-SisServicio 'BeitonIDS' 1
+        Assert-Que (((Get-Bloqueadas) -join ',') -eq '8.8.4.4') 'se perdió'
+    }
+    Prueba 'agregar una red segura y activar otra vez suelta esa dirección' {
+        Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
+        [IO.File]::AppendAllText((Get-Rutas).Redes, "8.8.4.4`n")
+        Assert-Que ((Get-EstadoIDS).Problemas -like '*no se ha aplicado*') 'no avisa'
+        Enable-Bloqueo -Confirmo; Invoke-CicloFalso
+        Assert-Que ((Get-Bloqueadas).Count -eq 0) 'sigue bloqueada'
+    }
+    }
+
+    if ($Parte -eq 'quitar') {
+    Write-Host 'Quitar bloqueos y desinstalar'
+    Prueba 'quitar bloqueos suelta todo, no vuelve tras reiniciar y no toca reglas del cliente' {
+        Install-Prueba; Enable-Bloqueo -Confirmo
+        Add-ReglaFalsa 'Regla del cliente' 'Ventas' 'Block' '9.9.9.9'; Add-ReglaFalsa 'BeitonIDS_Block_del_cliente' '' 'Block' '9.9.9.8'
+        Send-Intentos '8.8.4.4'; Invoke-CicloFalso; Clear-Bloqueos
+        Assert-Que ((($script:F.Reglas | ForEach-Object Nombre | Sort-Object) -join ',') -eq 'BeitonIDS_Block_del_cliente,Regla del cliente') 'reglas'
+        Assert-Que ($script:F.Servicios['BeitonIDS'].Inicio -eq 'disabled') 'puede volver al reiniciar'
+        Resume-Observacion; Send-Intentos '8.8.4.4' 50; Invoke-CicloFalso
+        Assert-Que ((Get-Bloqueadas).Count -eq 0) 'volvió a bloquear'
+    }
+    Prueba 'quitar bloqueos suelta las reglas aunque el servicio no se deje detener, y lo dice' {
+        Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
+        $script:F.Falla['Stop-SisServicio'] = $true
+        Assert-Falla { Clear-Bloqueos } 'Detener el servicio'
+        Assert-Que ($script:F.Reglas.Count -eq 0) 'quedaron reglas'
+    }
+    Prueba 'quitar bloqueos no dice que terminó si quedan reglas' {
+        Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
+        $script:F.Falla['Remove-SisRegla'] = $true; Assert-Falla { Clear-Bloqueos } 'Quedaron 1 reglas'
+    }
+    Prueba 'quitar bloqueos funciona aunque borren la carpeta' {
+        Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
+        Remove-Item $script:RutaBase -Recurse -Force; Clear-Bloqueos
+        Assert-Que ($script:F.Reglas.Count -eq 0) 'quedaron reglas'
+    }
+    Prueba 'desinstalar con bloqueos vigentes no deja nada, y conserva lo del cliente' {
+        Install-Prueba; Enable-Bloqueo -Confirmo; Add-ReglaFalsa 'Regla del cliente' 'Ventas' 'Allow' '9.9.9.9'
+        Send-Intentos '8.8.4.4'; Send-Intentos '2a00:1450::9'; Invoke-CicloFalso; Uninstall-IDS
+        Assert-Que ($script:F.Reglas.Count -eq 1 -and $script:F.Reglas[0].Nombre -eq 'Regla del cliente') 'reglas'
+        Assert-Que ($script:F.Servicios.Count -eq 0) 'servicio'
+        Assert-Que ($script:F.Auditoria -eq 1) 'auditoría'
+        Assert-Que (-not (Test-Path $script:RutaBase)) 'carpeta'
+        Uninstall-IDS   # repetirlo no falla
+    }
+    Prueba 'desinstalar respeta la auditoría si alguien la cambió después' {
+        Install-Prueba; $script:F.Auditoria = 2; Uninstall-IDS; Assert-Que ($script:F.Auditoria -eq 2) "$($script:F.Auditoria)"
+    }
+    Prueba 'desinstalar no borra una carpeta que no es suya' {
+        [void](New-Item -ItemType Directory $script:RutaBase); [IO.File]::WriteAllText((Join-Path $script:RutaBase 'ajeno.txt'), 'x')
+        Assert-Falla { Uninstall-IDS } 'no la creó'; Assert-Que (Test-Path (Join-Path $script:RutaBase 'ajeno.txt')) 'la borró'
+    }
+    Prueba 'si desinstalar falla a medias, se puede repetir' {
+        Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
+        $script:F.Falla['Remove-SisRegla'] = $true; Assert-Falla { Uninstall-IDS } 'para poder repetir'
+        $script:F.Falla.Clear(); Uninstall-IDS
+        Assert-Que ($script:F.Reglas.Count -eq 0 -and $script:F.Auditoria -eq 1 -and -not (Test-Path $script:RutaBase)) 'quedó algo'
+    }
+    }
+
+    if ($Parte -eq 'quitar') {
+    Write-Host 'Revisar'
+    Prueba 'avisa de lo que deja sin protección' {
+        Install-Prueba
+        $script:F.Auditoria = 1; Assert-Que ((Get-EstadoIDS).Problemas -like '*no está registrando*') 'auditoría'; $script:F.Auditoria = 3
+        $script:F.Perfiles[1].Activo = $false; Assert-Que ((Get-EstadoIDS).Problemas -like '*Private*') 'firewall'; $script:F.Perfiles[1].Activo = $true
+        $script:F.Servicios['BeitonIDS'].Estado = 'Stopped'; Assert-Que ((Get-EstadoIDS).Problemas -like '*no está corriendo*') 'servicio'
+    }
+    Prueba 'lee la auditoría aunque Windows esté en español' {
+        $g = '{0CCE9215-69AE-11D9-BED3-505054503030}'
+        $csv = 'Nombre de equipo,Destino,Subcategoría,GUID,Inclusión,Exclusión,Valor', 'SRV,System,Cerrar sesión,{0cce9216-69ae-11d9-bed3-505054503030},Aciertos,,1',
+            'SRV,System,Inicio de sesión,{0cce9215-69ae-11d9-bed3-505054503030},Aciertos y errores,,3'
+        Assert-Que ((ConvertFrom-RespaldoAuditoria $csv $g) -eq 3) 'valor'
+        Assert-Falla { ConvertFrom-RespaldoAuditoria $csv[0..1] $g } 'No se pudo leer'
+    }
+    }
+
+} finally {
+    if (Test-Path -LiteralPath $temporal) { Remove-Item -LiteralPath $temporal -Recurse -Force }
+}
+
+Write-Host "$Parte`: $script:Bien bien, $($script:Mal.Count) mal"
+if ($script:Mal.Count) { exit 1 }
+exit 0

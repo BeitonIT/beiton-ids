@@ -1,0 +1,33 @@
+# CLAUDE.md: Beiton IDS
+
+Lee `README.md` (qué es y cómo se prueba) y `docs/ipban-4.1.0.md` (cómo se comporta IPBan) antes de cambiar algo.
+
+## Este repo será público
+
+Nace privado y se publica con el sí final del usuario. **Todo el historial** quedará a la vista: nada de contraseñas, llaves, nombres
+ni direcciones de clientes o servidores, rutas ni documentos internos, correos personales (los commits usan la dirección `noreply` de GitHub).
+En ejemplos, solo direcciones de documentación (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`).
+
+## Reglas
+
+- Rama desde `main` y PR a `main`. **Los PR los une el usuario.** Cada PR lleva «Lo pedido y lo entregado», «Arreglos de paso» y
+  «Sugerencias (no hechas)».
+- **No se instala ni se ejecuta IPBan en la computadora de desarrollo**, ni se tocan su firewall o sus servicios. Se prueba con el sistema
+  falso; lo real, solo en el servidor de prueba y con el sí del usuario en ese momento.
+- La etapa 2 (panel) no empieza hasta que el usuario vea el resultado de la etapa 1.
+
+## Lo que no debe romperse
+
+- **Nadie se queda fuera.** No hay bloqueo sin lista de redes seguras comprobada. Instalar deja siempre en observación.
+- Las redes seguras van en `WhitelistRegex`, no en `Whitelist` (abre todos los puertos y falla con los DNS del servidor).
+- Solo se tocan reglas con nombre `BeitonIDS_` **y** grupo `IPBan`.
+- Quitar bloqueos y desinstalar no usan la red, siguen aunque un paso falle y **nunca dicen que terminaron si quedó algo**.
+- Ninguna espera sin tope.
+- La versión de IPBan es fija, con tamaño y SHA-256 en `paquete/ipban.json`. Al cambiarla, se repite la revisión de `docs/`.
+
+## Código
+
+- PowerShell 5.1, sin módulos de fuera. Los `.ps1` van en UTF-8 **con BOM** (sin él, 5.1 rompe los acentos; hay una prueba).
+- `sistema.ps1` es lo único que toca Windows y no decide nada; `nucleo.ps1` decide. Función nueva en `sistema.ps1`: también en
+  `pruebas/sistema-falso.ps1`, con los mismos parámetros.
+- En 5.1 un resultado de un solo elemento no trae `.Count`: envolver en `@()`.
