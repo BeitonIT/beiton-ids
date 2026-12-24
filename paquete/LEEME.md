@@ -12,7 +12,7 @@ Requisitos: Windows 10 (1607), 11 o Server 2016 o posterior, de 64 bits, con el 
 
 ## 2. Instalar (no bloquea a nadie)
 
-Doble clic en `Beiton-IDS-Instalar-0.5.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
+Doble clic en `Beiton-IDS-Instalar-0.5.1.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
 editor es desconocido.
 
 La ventana ya trae la red del equipo y la dirección desde la que estás conectado. Agrega las que falten, marca la casilla y presiona

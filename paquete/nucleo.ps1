@@ -1,7 +1,7 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
-$script:VersionIDS = '0.5.0'
+$script:VersionIDS = '0.5.1'
 $script:Icono = 'Beiton IDS - icono'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'

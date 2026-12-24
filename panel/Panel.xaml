@@ -6,21 +6,22 @@
         <Viewbox Width="30" Height="30"><Grid Width="100" Height="100"><Path Data="{StaticResource Escudo}" Fill="{StaticResource Acento}"/><Path Data="{StaticResource Palomita}" Stroke="White" StrokeThickness="10" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Grid></Viewbox>
         <TextBlock Text="Beiton IDS" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
       </StackPanel>
-      <StackPanel DockPanel.Dock="Bottom" Margin="24,0,12,18">
-        <TextBlock x:Name="version" Style="{StaticResource Nota}" FontSize="12"/>
-        <TextBlock Style="{StaticResource Nota}" FontSize="12" Margin="0,8,0,0">Hecho por Beiton IT ©<LineBreak/><Hyperlink x:Name="sitio" Foreground="{StaticResource Acento}">beiton.mx</Hyperlink></TextBlock>
+      <StackPanel DockPanel.Dock="Bottom">
+        <RadioButton x:Name="irSugerencias" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xEA80;" Content="Sugerencias"/>
+        <Border Height="1" Background="{StaticResource Borde}" Margin="24,12,24,12"/>
+        <TextBlock x:Name="version" Style="{StaticResource Nota}" FontSize="12" LineHeight="20" LineStackingStrategy="BlockLineHeight" Margin="24,0,12,0"/>
+        <TextBlock Style="{StaticResource Nota}" FontSize="12" LineHeight="20" LineStackingStrategy="BlockLineHeight" Margin="24,0,12,16">Hecho por Beiton IT ©<LineBreak/><Hyperlink x:Name="sitio" Foreground="{StaticResource Acento}">beiton.mx</Hyperlink></TextBlock>
       </StackPanel>
       <StackPanel>
-        <RadioButton x:Name="irInicio" Style="{StaticResource Menu}" Tag="&#xE80F;" Content="Inicio" IsChecked="True"/>
-        <RadioButton x:Name="irBloqueos" Style="{StaticResource Menu}" Tag="&#xE72E;" Content="Bloqueos"/>
-        <RadioButton x:Name="irAvisos" Style="{StaticResource Menu}" Tag="&#xEA8F;">
+        <RadioButton x:Name="irInicio" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xE80F;" Content="Inicio" IsChecked="True"/>
+        <RadioButton x:Name="irBloqueos" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xE72E;" Content="Bloqueos"/>
+        <RadioButton x:Name="irAvisos" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xEA8F;">
           <DockPanel><Border x:Name="globoMenu" DockPanel.Dock="Right" Background="{StaticResource Rojo}" CornerRadius="9" Padding="7,1" Visibility="Collapsed"><TextBlock x:Name="cuentaMenu" Foreground="White" FontSize="12" FontWeight="SemiBold"/></Border><TextBlock Text="Avisos" VerticalAlignment="Center"/></DockPanel>
         </RadioButton>
-        <RadioButton x:Name="irRegistro" Style="{StaticResource Menu}" Tag="&#xE81C;" Content="Registro"/>
-        <RadioButton x:Name="irRedes" Style="{StaticResource Menu}" Tag="&#xE774;" Content="Redes seguras"/>
-        <RadioButton x:Name="irServicios" Style="{StaticResource Menu}" Tag="&#xE968;" Content="Servicios"/>
-        <RadioButton x:Name="irAjustes" Style="{StaticResource Menu}" Tag="&#xE713;" Content="Ajustes"/>
-        <RadioButton x:Name="irSugerencias" Style="{StaticResource Menu}" Tag="&#xEA80;" Content="Sugerencias"/>
+        <RadioButton x:Name="irRegistro" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xE81C;" Content="Registro"/>
+        <RadioButton x:Name="irRedes" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xE774;" Content="Redes seguras"/>
+        <RadioButton x:Name="irServicios" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xE968;" Content="Servicios"/>
+        <RadioButton x:Name="irAjustes" GroupName="paginas" Style="{StaticResource Menu}" Tag="&#xE713;" Content="Ajustes"/>
       </StackPanel>
     </DockPanel>
   </Border>
