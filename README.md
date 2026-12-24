@@ -8,7 +8,9 @@ todavía no se ha comprobado en un servidor real.
 - `docs/ipban-4.1.0.md`: qué hace IPBan por dentro y por qué se configura así.
 - `pruebas/`: pruebas con un Windows de mentira.
 - `instalador/`: la ventana que instala y la que quita; por dentro corren los scripts de `paquete/`.
-- `panel/`: la ventana para ver y soltar bloqueos, redes seguras y ajustes. `Lector.cs` lee; lo que cambia algo lo hace `nucleo.ps1`.
+- `panel/`: la ventana para ver y soltar bloqueos, redes seguras y ajustes. `Lector.cs` lee; lo que cambia algo lo hace `nucleo.ps1`. `Vigia.cs` e `Icono.cs` son
+  el icono junto al reloj.
+- `diseno/`: colores y controles que comparten el panel y el instalador (WPF, que ya viene en Windows).
 - `armar.ps1`: hace el instalador, un solo `.exe`.
 
 ## Pruebas

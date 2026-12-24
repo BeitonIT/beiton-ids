@@ -31,6 +31,9 @@ En ejemplos, solo direcciones de documentación (`192.0.2.0/24`, `198.51.100.0/2
   `pruebas/sistema-falso.ps1`, con los mismos parámetros.
 - `panel/`: se abre como administrador y no escucha en ningún puerto. Lee la base y el registro de IPBan sin escribirlos; todo cambio pasa
   por una función de `nucleo.ps1` que revisa lo que recibe. Los nombres de usuario los escribe el atacante: pasan por `Lector.Limpiar`.
+- El icono es el panel con el argumento `icono`. Corre con permisos de administrador desde una tarea, sin preguntar, así que **solo lee**: nada de
+  acciones en su menú. El panel lo abre el escritorio, para que Windows sí pida el permiso.
+- Colores, tamaños y controles van en `diseno/Estilos.xaml`. Ver las capturas con `BEITONIDS_CAPTURAS`.
 - Actualizar solo cambia programas: nunca el servicio, los bloqueos, los ajustes ni las redes seguras.
 - `instalador/Instalador.cs` solo muestra y corre los scripts; no decide nada. El compilador de Windows entiende hasta C# 5.
 - **Nunca abrir en la computadora de desarrollo el `.exe` que hace `armar.ps1`:** instala de verdad. Para verlo, `pruebas\correr.ps1`.

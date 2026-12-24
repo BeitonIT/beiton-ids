@@ -1,0 +1,104 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="{StaticResource Fondo}">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="224"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="{StaticResource Tarjeta}" BorderBrush="{StaticResource Borde}" BorderThickness="0,0,1,0">
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="24,24,0,22">
+        <Viewbox Width="30" Height="30"><Grid Width="100" Height="100"><Path Data="{StaticResource Escudo}" Fill="{StaticResource Acento}"/><Path Data="{StaticResource Palomita}" Stroke="White" StrokeThickness="10" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Grid></Viewbox>
+        <TextBlock Text="Beiton IDS" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
+      </StackPanel>
+      <TextBlock x:Name="version" DockPanel.Dock="Bottom" Style="{StaticResource Nota}" FontSize="12" Margin="24,0,12,18"/>
+      <StackPanel>
+        <RadioButton x:Name="irInicio" Style="{StaticResource Menu}" Tag="&#xE80F;" Content="Inicio" IsChecked="True"/>
+        <RadioButton x:Name="irBloqueos" Style="{StaticResource Menu}" Tag="&#xE72E;" Content="Bloqueos"/>
+        <RadioButton x:Name="irAvisos" Style="{StaticResource Menu}" Tag="&#xEA8F;">
+          <DockPanel><Border x:Name="globoMenu" DockPanel.Dock="Right" Background="{StaticResource Rojo}" CornerRadius="9" Padding="7,1" Visibility="Collapsed"><TextBlock x:Name="cuentaMenu" Foreground="White" FontSize="12" FontWeight="SemiBold"/></Border><TextBlock Text="Avisos" VerticalAlignment="Center"/></DockPanel>
+        </RadioButton>
+        <RadioButton x:Name="irRegistro" Style="{StaticResource Menu}" Tag="&#xE81C;" Content="Registro"/>
+        <RadioButton x:Name="irRedes" Style="{StaticResource Menu}" Tag="&#xE774;" Content="Redes seguras"/>
+        <RadioButton x:Name="irAjustes" Style="{StaticResource Menu}" Tag="&#xE713;" Content="Ajustes"/>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+
+  <DockPanel Grid.Column="1">
+    <ProgressBar x:Name="avance" DockPanel.Dock="Top" Height="3" IsIndeterminate="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Acento}" Visibility="Hidden"/>
+    <Border x:Name="aviso" DockPanel.Dock="Bottom" CornerRadius="10" Margin="32,0,32,20" Padding="16,11" Visibility="Collapsed"><DockPanel><TextBlock x:Name="avisoIcono" Style="{StaticResource Icono}" Margin="0,0,12,0"/><TextBlock x:Name="avisoTexto" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/></DockPanel></Border>
+    <Grid x:Name="contenido" Margin="32,22,32,20">
+
+      <ScrollViewer x:Name="paginaInicio" VerticalScrollBarVisibility="Auto" Margin="0,0,-14,0"><StackPanel Margin="0,0,14,0">
+        <DockPanel Margin="0,0,0,16"><Button x:Name="actualizar" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Actualizar"/><TextBlock Style="{StaticResource Titulo}" Text="Inicio" VerticalAlignment="Center"/></DockPanel>
+        <Border x:Name="estado" Style="{StaticResource Caja}" BorderThickness="0" Padding="22"><DockPanel>
+          <Border x:Name="estadoCirculo" Width="52" Height="52" CornerRadius="26" Margin="0,0,18,0"><TextBlock x:Name="estadoIcono" Style="{StaticResource Icono}" FontSize="24" Foreground="White" HorizontalAlignment="Center"/></Border>
+          <Button x:Name="encender" DockPanel.Dock="Right" Style="{StaticResource Principal}" Content="Volver a observar" Visibility="Collapsed"/>
+          <StackPanel VerticalAlignment="Center"><TextBlock x:Name="modo" FontSize="20" FontWeight="SemiBold"/><TextBlock x:Name="detalle" Style="{StaticResource Nota}" Foreground="{StaticResource Texto}" Margin="0,3,12,0"/></StackPanel>
+        </DockPanel></Border>
+        <Border x:Name="cajaProblemas" Style="{StaticResource Caja}" BorderBrush="#DFA39D" Margin="0,14,0,0" Visibility="Collapsed"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Foreground="{StaticResource Rojo}" Text="Hay algo que atender"/><TextBlock x:Name="problemas" TextWrapping="Wrap" LineHeight="21" Margin="0,8,0,0"/></StackPanel></Border>
+        <UniformGrid Columns="3" Margin="-7,14,-7,0">
+          <Border Style="{StaticResource Caja}" Margin="7,0"><StackPanel><TextBlock x:Name="cifra1" Text="–" FontSize="30" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Nota}" Text="Direcciones bloqueadas ahora"/></StackPanel></Border>
+          <Border Style="{StaticResource Caja}" Margin="7,0"><StackPanel><TextBlock x:Name="cifra2" Text="–" FontSize="30" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Nota}" Text="Intentos fallidos en 24 horas"/></StackPanel></Border>
+          <Border Style="{StaticResource Caja}" Margin="7,0"><StackPanel><TextBlock x:Name="cifra3" Text="–" FontSize="30" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Nota}" Text="Direcciones distintas en 24 horas"/></StackPanel></Border>
+        </UniformGrid>
+        <Border Style="{StaticResource Caja}" Margin="0,14,0,0"><DockPanel>
+          <Button x:Name="emergencia" DockPanel.Dock="Right" Style="{StaticResource Peligro}" Content="Quitar todos los bloqueos" VerticalAlignment="Center"/>
+          <StackPanel Margin="0,0,20,0"><TextBlock Style="{StaticResource Subtitulo}" Text="¿Alguien se quedó fuera?"/><TextBlock Style="{StaticResource Nota}" Margin="0,3,0,0" Text="Suelta todas las direcciones y apaga el servicio hasta que lo vuelvas a encender."/></StackPanel>
+        </DockPanel></Border>
+      </StackPanel></ScrollViewer>
+
+      <DockPanel x:Name="paginaBloqueos" Visibility="Collapsed">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16"><Button x:Name="soltar" DockPanel.Dock="Right" Style="{StaticResource Principal}" Content="Desbloquear" IsEnabled="False"/><StackPanel><TextBlock Style="{StaticResource Titulo}" Text="Bloqueos"/><TextBlock x:Name="resumenBloqueos" Style="{StaticResource Nota}" Margin="0,2,0,0"/></StackPanel></DockPanel>
+        <Border Style="{StaticResource Caja}" Padding="6"><Grid>
+          <DataGrid x:Name="bloqueos" SelectionMode="Extended" AutomationProperties.Name="Direcciones bloqueadas"><DataGrid.Columns>
+            <DataGridTextColumn Header="Dirección" Binding="{Binding Direccion}" Width="1.5*"/><DataGridTextColumn Header="Servicio" Binding="{Binding Servicio}" Width="0.8*"/><DataGridTextColumn Header="Usuario" Binding="{Binding Usuario}" Width="1.2*"/>
+            <DataGridTextColumn Header="Intentos" Binding="{Binding Intentos}" Width="84"/><DataGridTextColumn Header="Desde" Binding="{Binding Fecha, StringFormat=dd/MM/yyyy HH:mm}" Width="148"/><DataGridTextColumn Header="Hasta" Binding="{Binding Hasta, StringFormat=dd/MM/yyyy HH:mm, TargetNullValue=Sin fecha}" Width="148"/>
+          </DataGrid.Columns></DataGrid>
+          <StackPanel x:Name="vacioBloqueos" VerticalAlignment="Center" HorizontalAlignment="Center"><TextBlock Style="{StaticResource Icono}" Text="&#xE73E;" FontSize="34" Foreground="{StaticResource Verde}" HorizontalAlignment="Center"/><TextBlock Style="{StaticResource Nota}" Text="No hay direcciones bloqueadas" Margin="0,12,0,0"/></StackPanel>
+        </Grid></Border>
+      </DockPanel>
+
+      <DockPanel x:Name="paginaAvisos" Visibility="Collapsed">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16"><Button x:Name="vistos" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Marcar como vistos" IsEnabled="False"/><StackPanel><TextBlock Style="{StaticResource Titulo}" Text="Avisos"/><TextBlock x:Name="resumenAvisos" Style="{StaticResource Nota}" Margin="0,2,0,0"/></StackPanel></DockPanel>
+        <Border Style="{StaticResource Caja}" Padding="6"><Grid>
+          <DataGrid x:Name="avisos" AutomationProperties.Name="Avisos"><DataGrid.Columns>
+            <DataGridTextColumn Header="Fecha" Binding="{Binding Fecha, StringFormat=dd/MM/yyyy HH:mm:ss}" Width="176"/><DataGridTemplateColumn Header="Aviso" SortMemberPath="Que" CellTemplate="{StaticResource Etiqueta}" Width="1.3*"/><DataGridTextColumn Header="Dirección" Binding="{Binding Direccion}" Width="1.4*"/><DataGridTextColumn Header="Usuario" Binding="{Binding Usuario}" Width="1.2*"/>
+          </DataGrid.Columns></DataGrid>
+          <StackPanel x:Name="vacioAvisos" VerticalAlignment="Center" HorizontalAlignment="Center"><TextBlock Style="{StaticResource Icono}" Text="&#xEA8F;" FontSize="34" Foreground="{StaticResource Suave}" HorizontalAlignment="Center"/><TextBlock Style="{StaticResource Nota}" Text="Aquí sale cada bloqueo y desbloqueo" Margin="0,12,0,0"/></StackPanel>
+        </Grid></Border>
+      </DockPanel>
+
+      <DockPanel x:Name="paginaRegistro" Visibility="Collapsed">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16"><Grid DockPanel.Dock="Right" Width="290" Height="38"><TextBox x:Name="buscar" Padding="34,0,10,0" AutomationProperties.Name="Buscar en el registro"/><TextBlock Style="{StaticResource Icono}" Text="&#xE721;" FontSize="14" Foreground="{StaticResource Suave}" Margin="13,0" IsHitTestVisible="False"/><TextBlock x:Name="pistaBuscar" Text="Dirección, usuario o servicio" Foreground="{StaticResource Suave}" Margin="38,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/></Grid><TextBlock Style="{StaticResource Titulo}" Text="Registro"/></DockPanel>
+        <Border Style="{StaticResource Caja}" Padding="6"><Grid>
+          <DataGrid x:Name="registro" AutomationProperties.Name="Registro"><DataGrid.Columns>
+            <DataGridTextColumn Header="Fecha" Binding="{Binding Fecha, StringFormat=dd/MM/yyyy HH:mm:ss}" Width="176"/><DataGridTemplateColumn Header="Qué pasó" SortMemberPath="Que" CellTemplate="{StaticResource Etiqueta}" Width="1.5*"/><DataGridTextColumn Header="Dirección" Binding="{Binding Direccion}" Width="1.3*"/><DataGridTextColumn Header="Servicio" Binding="{Binding Servicio}" Width="0.8*"/><DataGridTextColumn Header="Usuario" Binding="{Binding Usuario}" Width="1.1*"/>
+          </DataGrid.Columns></DataGrid>
+          <TextBlock x:Name="vacioRegistro" Style="{StaticResource Nota}" Text="No hay nada que mostrar" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        </Grid></Border>
+      </DockPanel>
+
+      <DockPanel x:Name="paginaRedes" Visibility="Collapsed">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16"><Button x:Name="guardarRedes" DockPanel.Dock="Right" Style="{StaticResource Principal}" Content="Guardar" VerticalAlignment="Top"/><StackPanel Margin="0,0,24,0"><TextBlock Style="{StaticResource Titulo}" Text="Redes seguras"/><TextBlock Style="{StaticResource Nota}" Margin="0,2,0,0" Text="Nunca se bloquean. Escribe una por renglón: una dirección o una red, como 192.168.1.0/24. Lo que va después de # es una nota. No se guarda si falta la red de este equipo o la dirección desde la que estás conectado."/></StackPanel></DockPanel>
+        <TextBox x:Name="redes" Style="{StaticResource Lista}" AutomationProperties.Name="Redes seguras"/>
+      </DockPanel>
+
+      <ScrollViewer x:Name="paginaAjustes" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,0,-14,0"><StackPanel Margin="0,0,14,0">
+        <DockPanel Margin="0,0,0,16"><Button x:Name="guardarAjustes" DockPanel.Dock="Right" Style="{StaticResource Principal}" Content="Guardar"/><TextBlock Style="{StaticResource Titulo}" Text="Ajustes" VerticalAlignment="Center"/></DockPanel>
+        <RadioButton x:Name="observar" GroupName="modo" Style="{StaticResource Opcion}"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="Solo observar"/><TextBlock Style="{StaticResource Nota}" Text="Anota los intentos y no bloquea a nadie."/></StackPanel></RadioButton>
+        <RadioButton x:Name="bloquear" GroupName="modo" Style="{StaticResource Opcion}" Margin="0,10,0,0"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="Bloquear a quien falle demasiadas veces"/><TextBlock Style="{StaticResource Nota}" Text="Cierra todos los puertos de este equipo a esa dirección."/></StackPanel></RadioButton>
+        <Border Style="{StaticResource Caja}" Margin="0,14,0,0"><StackPanel>
+          <TextBlock Style="{StaticResource Subtitulo}" Text="Cuándo se bloquea"/>
+          <StackPanel Orientation="Horizontal" Margin="0,16,0,0"><TextBlock Text="Después de" Width="92" VerticalAlignment="Center"/><Button x:Name="intentosMenos" Style="{StaticResource Paso}" Content="−" AutomationProperties.Name="Menos intentos"/><TextBox x:Name="intentos" Width="58" Margin="6,0" TextAlignment="Center" Padding="2,0" MaxLength="2" AutomationProperties.Name="Intentos fallidos"/><Button x:Name="intentosMas" Style="{StaticResource Paso}" Content="+" AutomationProperties.Name="Más intentos"/><TextBlock Text="intentos fallidos" VerticalAlignment="Center" Margin="12,0"/></StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0"><TextBlock Text="Durante" Width="92" VerticalAlignment="Center"/><Button x:Name="horasMenos" Style="{StaticResource Paso}" Content="−" AutomationProperties.Name="Menos horas"/><TextBox x:Name="horas" Width="58" Margin="6,0" TextAlignment="Center" Padding="2,0" MaxLength="3" AutomationProperties.Name="Horas de bloqueo"/><Button x:Name="horasMas" Style="{StaticResource Paso}" Content="+" AutomationProperties.Name="Más horas"/><TextBlock Text="horas y" VerticalAlignment="Center" Margin="12,0"/><Button x:Name="minutosMenos" Style="{StaticResource Paso}" Content="−" AutomationProperties.Name="Menos minutos"/><TextBox x:Name="minutos" Width="58" Margin="6,0" TextAlignment="Center" Padding="2,0" MaxLength="2" AutomationProperties.Name="Minutos de bloqueo"/><Button x:Name="minutosMas" Style="{StaticResource Paso}" Content="+" AutomationProperties.Name="Más minutos"/><TextBlock Text="minutos" VerticalAlignment="Center" Margin="12,0"/></StackPanel>
+        </StackPanel></Border>
+        <Border x:Name="cajaDireccion" Style="{StaticResource Caja}" Margin="0,14,0,0" Visibility="Collapsed"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="¿Desde qué dirección estás conectado?"/><TextBlock Style="{StaticResource Nota}" Margin="0,3,0,10" Text="Windows no lo dijo. Escríbela para no dejarte fuera; también se necesita para guardar las redes seguras."/><TextBox x:Name="miDireccion" Width="260" HorizontalAlignment="Left" AutomationProperties.Name="Tu dirección"/></StackPanel></Border>
+      </StackPanel></ScrollViewer>
+    </Grid>
+  </DockPanel>
+
+  <Grid x:Name="pregunta" Grid.ColumnSpan="2" Background="#730F1822" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" FocusManager.IsFocusScope="True">
+    <Border Background="{StaticResource Tarjeta}" CornerRadius="14" Padding="26" MaxWidth="500" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="30"><StackPanel>
+      <TextBlock x:Name="preguntaTitulo" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" Margin="0,10,0,22"><TextBlock x:Name="preguntaTexto" Style="{StaticResource Nota}"/></ScrollViewer>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="preguntaNo" Style="{StaticResource Secundario}" Content="Cancelar"/><Button x:Name="preguntaSi" Style="{StaticResource Principal}" Margin="10,0,0,0"/></StackPanel>
+    </StackPanel></Border>
+  </Grid>
+</Grid>

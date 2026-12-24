@@ -3,7 +3,6 @@
 // Con PRUEBA se compila para las pruebas: no pide permisos, usa una carpeta temporal y se maneja solo.
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -11,7 +10,8 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
 
 static class Programa
 {
@@ -21,15 +21,13 @@ static class Programa
     [STAThread]
     static int Main(string[] args)
     {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
 #if QUITAR && !PRUEBA
         // Está dentro de la carpeta que se va a borrar: sigue desde una copia y Windows la borra al reiniciar.
         if (args.Length == 0)
         {
             string carpeta = Paquete.NuevaCarpeta("quitar");
             string copia = Path.Combine(carpeta, "Quitar.exe");
-            File.Copy(Application.ExecutablePath, copia);
+            File.Copy(Assembly.GetExecutingAssembly().Location, copia);
             MoveFileEx(copia, null, 4);
             MoveFileEx(carpeta, null, 4);
             var inicio = new ProcessStartInfo(copia, "/seguir " + Process.GetCurrentProcess().Id);
@@ -44,10 +42,11 @@ static class Programa
             try { using (var p = Process.GetProcessById(anterior)) p.WaitForExit(15000); } catch (ArgumentException) { }
         }
 #endif
+        var app = Diseno.Iniciar();
         using (var paquete = new Paquete())
         {
             var ventana = new Ventana(paquete, args);
-            Application.Run(ventana);
+            app.Run(ventana);
             return ventana.Bien ? 0 : 1;
         }
     }
@@ -126,130 +125,52 @@ sealed class Paquete : IDisposable
     }
 }
 
-sealed class Ventana : Form
+sealed class Ventana : Window
 {
     readonly Paquete paquete;
-    readonly TextBox redes = new TextBox();
-    readonly Label pideDireccion = new Label();
-    readonly TextBox direccion = new TextBox();
-    readonly CheckBox entrada = new CheckBox();
-    readonly TextBox mensaje = new TextBox();
-    readonly ProgressBar avance = new ProgressBar();
-    readonly Button hacer = new Button();
-    readonly Button cerrar = new Button();
-    bool trabajando;
-    bool terminado;
+    readonly FrameworkElement raiz;
+    readonly TextBox redes, direccion;
+    readonly CheckBox entrada;
+    readonly TextBlock mensaje, explica;
+    readonly Button hacer, cerrar;
+    bool trabajando, terminado;
 #if !QUITAR
-    readonly Label alInstalar, actualiza, tituloRedes, textoRedes;
-    bool yaInstalado;
+    bool yaInstalado, pideDireccion;
 #endif
     public bool Bien;
 
-    static readonly Color Rojo = Color.FromArgb(170, 30, 30);
-    static readonly Color Verde = Color.FromArgb(20, 110, 50);
+    T El<T>(string nombre) where T : class { return (T)raiz.FindName(nombre); }
 
     public Ventana(Paquete paquete, string[] args)
     {
         this.paquete = paquete;
-        Font = new Font("Segoe UI", 9.75f);
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        BackColor = Color.White;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-
-        var todo = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(20, 16, 20, 16), Dock = DockStyle.Fill };
-        Controls.Add(todo);
-        // Con renglón fijo: si no, lo que empieza oculto aparece al final, debajo de los botones.
-        int renglon = 0;
-        Action<Control> agregar = c => todo.Controls.Add(c, 0, renglon++);
-
+        raiz = Diseno.Cargar(this, "Ventana.xaml");
+        SizeToContent = SizeToContent.WidthAndHeight;
+        ResizeMode = ResizeMode.CanMinimize;
+        redes = El<TextBox>("redes"); direccion = El<TextBox>("direccion"); entrada = El<CheckBox>("entrada");
+        mensaje = El<TextBlock>("mensaje"); explica = El<TextBlock>("explica");
+        hacer = El<Button>("hacer"); cerrar = El<Button>("cerrar");
 #if QUITAR
-        Text = "Quitar Beiton IDS";
-        agregar(Texto("Quitar Beiton IDS", 15, FontStyle.Bold));
-        agregar(Texto("Se quitan el servicio, sus bloqueos en el firewall y su carpeta con los registros. " +
-            "La auditoría de Windows regresa a como estaba. Las reglas del firewall que no son de Beiton IDS no se tocan.", 0, FontStyle.Regular));
-        hacer.Text = "Quitar";
+        Title = "Quitar Beiton IDS";
+        explica.Text = "Se quitan el servicio, sus bloqueos en el firewall y su carpeta con los registros. La auditoría de Windows regresa a como estaba. " +
+            "Las reglas del firewall que no son de Beiton IDS no se tocan.";
+        hacer.Content = "Quitar";
 #else
-        Text = "Instalar Beiton IDS";
-        agregar(Texto("Instalar Beiton IDS", 15, FontStyle.Bold));
-        agregar(alInstalar = Texto("Vigila los intentos fallidos de entrar a este equipo. Al instalar solo observa: todavía no bloquea a nadie.", 0, FontStyle.Regular));
-        actualiza = Texto("Beiton IDS ya está en este equipo. Se ponen los programas nuevos; los bloqueos, los ajustes y las redes seguras se quedan como están.", 0, FontStyle.Regular);
-        actualiza.Visible = false;
-        agregar(actualiza);
-        agregar(tituloRedes = Texto("Redes seguras", 0, FontStyle.Bold));
-        agregar(textoRedes = Texto("Nunca se bloquean. Ya está la red de este equipo; agrega, una por renglón, las direcciones de internet desde donde se administra (oficina, casa).", 0, FontStyle.Regular));
-        redes.Multiline = true;
-        redes.AcceptsReturn = true;
-        redes.ScrollBars = ScrollBars.Vertical;
-        redes.WordWrap = false;
-        redes.Font = new Font("Consolas", 10f);
-        redes.Size = new Size(500, 110);
-        redes.AccessibleName = "Redes seguras";
-        redes.Margin = new Padding(3, 3, 3, 10);
-        agregar(redes);
-
-        pideDireccion.AutoSize = true;
-        pideDireccion.MaximumSize = new Size(500, 0);
-        pideDireccion.Text = "No se pudo saber desde qué dirección estás conectado. Escríbela aquí:";
-        pideDireccion.Visible = false;
-        agregar(pideDireccion);
-        direccion.Width = 260;
-        direccion.AccessibleName = "Tu dirección";
-        direccion.Visible = false;
-        agregar(direccion);
-
-        entrada.AutoSize = true;
-        entrada.MaximumSize = new Size(500, 0);
-        entrada.Text = "Puedo entrar a este equipo aunque falle la red\n(con su teclado y pantalla, o por consola).";
-        entrada.CheckedChanged += delegate { Actualizar(); };
-        agregar(entrada);
-        hacer.Text = "Instalar";
+        Title = "Instalar Beiton IDS";
+        explica.Text = "Vigila los intentos fallidos de entrar a este equipo. Al instalar solo observa: todavía no bloquea a nadie.";
+        hacer.Content = "Instalar";
 #endif
-
-        mensaje.Multiline = true;
-        mensaje.ReadOnly = true;
-        mensaje.BorderStyle = BorderStyle.None;
-        mensaje.BackColor = Color.White;
-        mensaje.ScrollBars = ScrollBars.Vertical;
-        mensaje.Size = new Size(500, 84);
-        mensaje.Margin = new Padding(3, 10, 3, 3);
-        mensaje.AccessibleName = "Resultado";
-        mensaje.Visible = false;
-        mensaje.TabStop = false;
-        agregar(mensaje);
-        avance.Style = ProgressBarStyle.Marquee;
-        avance.Size = new Size(500, 8);
-        avance.Margin = new Padding(3, 10, 3, 3);
-        avance.Visible = false;
-        agregar(avance);
-
-        var botones = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Anchor = AnchorStyles.Right, Margin = new Padding(0, 14, 0, 0) };
-        foreach (var b in new[] { cerrar, hacer })
-        {
-            b.AutoSize = true;
-            b.MinimumSize = new Size(100, 32);
-            b.FlatStyle = FlatStyle.System;
-            botones.Controls.Add(b);
-        }
-        hacer.TabIndex = 0;
-        cerrar.TabIndex = 1;
-        cerrar.Text = "Cancelar";
+        El<TextBlock>("titulo").Text = Title;
+        entrada.Checked += delegate { Actualizar(); };
+        entrada.Unchecked += delegate { Actualizar(); };
         cerrar.Click += delegate { Close(); };
         hacer.Click += async delegate { if (Bien) AbrirPanel(); else await Hacer(); };
-        agregar(botones);
-        CancelButton = cerrar;
-
-        FormClosing += delegate(object s, FormClosingEventArgs e)
-        {
-            // Cerrar a media instalación la dejaría incompleta.
-            if (trabajando && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
-        };
-        Shown += async delegate
+        // Cerrar a media instalación la dejaría incompleta.
+        Closing += delegate(object s, System.ComponentModel.CancelEventArgs e) { if (trabajando) e.Cancel = true; };
+#if PRUEBA
+        if (args.Length > 0) Diseno.Esconder(this);
+#endif
+        Loaded += async delegate
         {
             await Preparar();
 #if PRUEBA
@@ -259,34 +180,26 @@ sealed class Ventana : Form
         Actualizar();
     }
 
-    static Label Texto(string texto, float tamano, FontStyle estilo)
-    {
-        return new Label
-        {
-            Text = texto, AutoSize = true, MaximumSize = new Size(500, 0), Margin = new Padding(3, 3, 3, 8),
-            Font = new Font("Segoe UI", tamano > 0 ? tamano : 9.75f, estilo)
-        };
-    }
-
     void Actualizar()
     {
         bool libre = !trabajando && !terminado;
-        redes.Enabled = direccion.Enabled = entrada.Enabled = libre;
+        El<StackPanel>("opciones").IsEnabled = libre;
 #if QUITAR
-        hacer.Enabled = libre;
+        hacer.IsEnabled = libre;
 #else
-        hacer.Enabled = Bien || (libre && (entrada.Checked || yaInstalado));
+        hacer.IsEnabled = Bien || (libre && (entrada.IsChecked == true || yaInstalado));
 #endif
-        cerrar.Enabled = !trabajando;
-        avance.Visible = trabajando;
-        ControlBox = !trabajando;
+        cerrar.IsEnabled = !trabajando;
+        El<ProgressBar>("avance").Visibility = trabajando ? Visibility.Visible : Visibility.Hidden;
     }
 
-    void Decir(string texto, Color color)
+    void Decir(string texto, string color)
     {
-        mensaje.ForeColor = color;
-        mensaje.Text = texto.Replace("\r\n", "\n").Replace("\n", "\r\n");
-        mensaje.Visible = true;
+        El<Border>("caja").Ver(true);
+        El<Border>("caja").Background = color == "Suave" ? Diseno.Color("Encima") : Diseno.Color(color + "Suave");
+        El<TextBlock>("icono").Text = color == "Verde" ? "\uE73E" : color == "Suave" ? "\uE895" : "\uE7BA";
+        El<TextBlock>("icono").Foreground = mensaje.Foreground = Diseno.Color(color);
+        mensaje.Text = texto;
     }
 
     async Task<Resultado> Correr(string script, string argumentos, int minutos)
@@ -306,36 +219,39 @@ sealed class Ventana : Form
         var r = await Correr("proponer-redes.ps1", "", 2);
         if (r.Codigo == 4)
         {
-            yaInstalado = actualiza.Visible = true;
-            alInstalar.Visible = tituloRedes.Visible = textoRedes.Visible = redes.Visible = entrada.Visible = false;
-            hacer.Text = "Actualizar";
+            yaInstalado = true;
+            explica.Text = "Beiton IDS ya está en este equipo. Se ponen los programas nuevos; los bloqueos, los ajustes y las redes seguras se quedan como están.";
+            El<TextBlock>("titulo").Text = "Actualizar Beiton IDS";
+            hacer.Content = "Actualizar";
             Actualizar();
             return;
         }
+        El<StackPanel>("opciones").Ver(true);
         // 0 = lista propuesta; 3 = igual, pero falta saber desde dónde está conectada la persona.
         if (r.Codigo == 0 || r.Codigo == 3) redes.Text = r.Texto.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
-        else Decir("No se pudo leer la red de este equipo; escríbela tú. " + r.Texto, Rojo);
-        pideDireccion.Visible = direccion.Visible = r.Codigo == 3;
-        redes.Select(redes.TextLength, 0);
+        else Decir("No se pudo leer la red de este equipo; escríbela tú. " + r.Texto, "Rojo");
+        pideDireccion = r.Codigo == 3;
+        El<StackPanel>("pideDireccion").Ver(pideDireccion);
+        redes.CaretIndex = redes.Text.Length;
 #endif
     }
 
     async Task Hacer()
     {
 #if QUITAR
-        Decir("Quitando…", Color.Black);
+        Decir("Quitando…", "Suave");
         var r = await Correr("desinstalar.ps1", "", 10);
         string bien = "Listo. Beiton IDS ya no está en este equipo.";
 #else
         string argumentos = "-TengoOtraEntrada -Redes '{0}'";
-        if (direccion.Visible)
+        if (pideDireccion)
         {
             IPAddress ip;
-            if (!IPAddress.TryParse(direccion.Text.Trim(), out ip)) { Decir("Escribe la dirección desde la que estás conectado.", Rojo); return; }
+            if (!IPAddress.TryParse(direccion.Text.Trim(), out ip)) { Decir("Escribe la dirección desde la que estás conectado.", "Rojo"); return; }
             argumentos += " -MiDireccion '" + ip + "'";
         }
         string lista = redes.Text;
-        Decir(yaInstalado ? "Actualizando…" : "Instalando… puede tardar un par de minutos.", Color.Black);
+        Decir(yaInstalado ? "Actualizando…" : "Instalando… puede tardar un par de minutos.", "Suave");
         trabajando = true;
         Actualizar();
         try
@@ -346,70 +262,53 @@ sealed class Ventana : Form
                 File.WriteAllText(paquete.Ruta("redes-elegidas.txt"), lista, new UTF8Encoding(false));
             });
         }
-        catch (Exception e) { trabajando = false; Actualizar(); Decir("No se pudo continuar: " + e.Message, Rojo); return; }
+        catch (Exception e) { trabajando = false; Actualizar(); Decir("No se pudo continuar: " + e.Message, "Rojo"); return; }
         var r = await Correr("instalar.ps1", string.Format(argumentos, paquete.Ruta("redes-elegidas.txt").Replace("'", "''")), 10);
-        string bien = yaInstalado ? "Listo. Beiton IDS quedó actualizado, con tu configuración como estaba.\n\nEl panel está en el menú Inicio: «Beiton IDS»." :
-            "Listo. Beiton IDS está observando: todavía no bloquea a nadie.\n\n" +
-            "El panel está en el menú Inicio: «Beiton IDS».";
+        string bien = (yaInstalado ? "Listo. Beiton IDS quedó actualizado, con tu configuración como estaba." : "Listo. Beiton IDS está observando: todavía no bloquea a nadie.") +
+            "\nEl panel está en el menú Inicio, y su icono, junto al reloj.";
 #endif
         Bien = r.Codigo == 0;
         if (Bien)
         {
             terminado = true;
-            cerrar.Text = "Cerrar";
+            cerrar.Content = "Cerrar";
 #if QUITAR
-            hacer.Visible = false;
+            hacer.Ver(false);
 #else
-            hacer.Text = "Abrir el panel";
+            hacer.Content = "Abrir el panel";
 #endif
             Actualizar();
-            Decir(bien, Verde);
+            Decir(bien, "Verde");
             cerrar.Focus();
         }
-        else Decir(r.Texto, Rojo);
+        else Decir(r.Texto, "Rojo");
     }
 
     void AbrirPanel()
     {
 #if !QUITAR
         string panel = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"BeitonIDS\Beiton-IDS.exe");
-        try { Process.Start(new ProcessStartInfo(panel) { UseShellExecute = false }); Close(); }
-        catch (System.ComponentModel.Win32Exception e) { Decir("No se pudo abrir el panel: " + e.Message, Rojo); }
+        try { using (Process.Start(new ProcessStartInfo(panel) { UseShellExecute = false })) { } Close(); }
+        catch (System.ComponentModel.Win32Exception e) { Decir("No se pudo abrir el panel: " + e.Message, "Rojo"); }
 #endif
     }
 
 #if PRUEBA
-    // Las pruebas la abren fuera de la pantalla y sin robar el teclado: <carpeta de capturas> [texto de redes]
-    protected override bool ShowWithoutActivation { get { return true; } }
-
+    // <carpeta de capturas> [texto de redes]
     async Task Automatico(string[] args)
     {
         if (args.Length == 0) return;
-        Foto(args[0], "1-inicio");
+        Diseno.Foto(this, Path.Combine(args[0], "1-inicio.png"));
         if (args.Length > 1) redes.Text = args[1];
-        if (direccion.Visible) direccion.Text = "198.51.100.7";
-        if (hacer.Enabled != (hacer.Text != "Instalar")) File.WriteAllText(Path.Combine(args[0], "error.txt"), "El botón no debía estar así.");
-        entrada.Checked = true;
+#if !QUITAR
+        if (pideDireccion) direccion.Text = "198.51.100.7";
+#endif
+        if (hacer.IsEnabled != ((string)hacer.Content != "Instalar")) File.WriteAllText(Path.Combine(args[0], "error.txt"), "El botón no debía estar así.");
+        entrada.IsChecked = true;
         await Hacer();
-        Foto(args[0], "2-final");
+        Diseno.Foto(this, Path.Combine(args[0], "2-final.png"));
         File.WriteAllText(Path.Combine(args[0], "mensaje.txt"), mensaje.Text, new UTF8Encoding(false));
         Close();
-    }
-
-    void Foto(string carpeta, string nombre)
-    {
-        Refresh();
-        using (var b = new Bitmap(Width, Height))
-        {
-            DrawToBitmap(b, new Rectangle(0, 0, Width, Height));
-            b.Save(Path.Combine(carpeta, nombre + ".png"));
-        }
-    }
-
-    protected override void OnLoad(EventArgs e)
-    {
-        base.OnLoad(e);
-        if (Environment.GetCommandLineArgs().Length > 1) { ShowInTaskbar = false; Location = new Point(-20000, -20000); }
     }
 #endif
 }

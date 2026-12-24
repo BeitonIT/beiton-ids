@@ -1,7 +1,8 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
-$script:VersionIDS = '0.3.0'
+$script:VersionIDS = '0.4.0'
+$script:Icono = 'Beiton IDS - icono'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'
 $script:GrupoIPBan = 'IPBan'            # IPBan pone este grupo a todas las reglas que crea
@@ -375,7 +376,7 @@ function Get-EstadoIDS {
             if ($ajustes['FirewallRulePrefix'] -cne $script:Prefijo) { $problemas += 'IPBan no usa el prefijo de reglas de Beiton IDS.' }
         }
         if (-not $servicio) { $problemas += 'No existe el servicio.' }
-        elseif ($servicio.Estado -ne 'Running') { $problemas += "El servicio no está corriendo ($($servicio.Estado))." }
+        elseif ($servicio.Estado -ne 'Running') { $problemas += $(if ($servicio.Estado -eq 'Stopped') { 'El servicio está apagado: no está corriendo.' } else { "El servicio no está corriendo ($($servicio.Estado))." }) }
         if (-not ((Get-SisAuditoria $script:AuditoriaInicio) -band 2)) {
             $problemas += 'Windows no está registrando los inicios de sesión fallidos: no hay nada que detectar. Puede ser una directiva del dominio.'
         }
@@ -409,6 +410,33 @@ function Assert-PanelCerrado {
     }
 }
 
+function Get-XmlIcono([string]$Programa) {
+    # Al entrar cualquier administrador, en su sesión y sin preguntarle: el icono solo lee. Abrir el panel sí pide permiso.
+    @"
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Author>Beiton</Author><Description>Icono de Beiton IDS junto al reloj: avisa de los bloqueos.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="Administradores"><GroupId>S-1-5-32-544</GroupId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Administradores"><Exec><Command>$([Security.SecurityElement]::Escape($Programa))</Command><Arguments>icono</Arguments></Exec></Actions>
+</Task>
+"@
+}
+
+function Close-Programas {
+    # El icono se cierra solo; el panel lo tiene que cerrar la persona, porque puede tener cambios sin guardar.
+    Stop-SisIcono (Get-Rutas).Panel
+    try { Assert-PanelCerrado } catch { Show-Icono; throw }
+}
+
+# Si no se puede mostrar ahora, sale la próxima vez que alguien entre: no es motivo para deshacer nada.
+function Show-Icono { try { Start-SisIcono $script:Icono } catch { Write-Verbose $_.Exception.Message } }
+
 function Copy-Programas([string]$Paquete) {
     # Herramientas, panel y el programa que quita. Es lo único que cambia al actualizar.
     $r = Get-Rutas
@@ -420,7 +448,7 @@ function Copy-Programas([string]$Paquete) {
         Copy-Item -LiteralPath $origen -Destination $programa -Force
         # Windows lo abre antes de pedir el permiso de administrador: si no lo puede leer, ni lo pide.
         Grant-SisLectura $programa
-        if ($programa -eq $r.Quitar) { Set-SisPrograma $script:Nombre $script:VersionIDS $programa } else { Set-SisAcceso $programa }
+        if ($programa -eq $r.Quitar) { Set-SisPrograma $script:Nombre $script:VersionIDS $programa } else { Set-SisAcceso $programa; Set-SisIcono $script:Icono (Get-XmlIcono $programa) }
     }
 }
 
@@ -431,9 +459,11 @@ function Update-IDS([string]$Paquete) {
     if (-not $estado) { throw 'Beiton IDS no está instalado.' }
     $fijo = [IO.File]::ReadAllText((Join-Path $Paquete 'ipban.json')) | ConvertFrom-Json
     if ($estado.version -ne $fijo.version) { throw "Este instalador trae IPBan $($fijo.version) y el equipo tiene $($estado.version). Todavía no sabe cambiar de versión." }
-    Assert-PanelCerrado
-    Protect-SisCarpeta (Get-Rutas).Base
-    Copy-Programas $Paquete
+    Close-Programas
+    try {
+        Protect-SisCarpeta (Get-Rutas).Base
+        Copy-Programas $Paquete
+    } finally { Show-Icono }
 }
 
 function Assert-PuedeInstalar {
@@ -490,6 +520,7 @@ function Install-IDS {
         Start-SisServicio $script:Nombre $script:EsperaMaxima
         $listo = Wait-Condicion { (Test-Path -LiteralPath $r.Registro) -and (Select-String -LiteralPath $r.Registro -SimpleMatch 'IPBan is running correctly' -Quiet) }
         if (-not $listo) { throw "IPBan no terminó de arrancar en $script:EsperaMaxima segundos." }
+        Show-Icono
     } catch {
         $motivo = $_.Exception.Message
         $restos = ''
@@ -604,10 +635,10 @@ function Resume-Observacion {
 
 function Uninstall-IDS {
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
-    Assert-PanelCerrado
     $r = Get-Rutas
     $estado = $null
     $fallas = New-Object Collections.ArrayList
+    Close-Programas
     try { $estado = Read-Estado } catch { [void]$fallas.Add("Leer estado.json: $($_.Exception.Message)") }
     # Una carpeta sin estado.json no la hizo este paquete: no se borra.
     $carpetaPropia = [bool]$estado -or ((Test-Path -LiteralPath $r.Base) -and -not (Get-ChildItem -LiteralPath $r.Base -Force))
@@ -634,6 +665,7 @@ function Uninstall-IDS {
         else { Invoke-Paso 'Borrar la carpeta' { Remove-Item -LiteralPath $r.Base -Recurse -Force } $fallas }
     }
     if (-not $fallas.Count) {
+        Invoke-Paso 'Quitar el icono' { Remove-SisIcono $script:Icono } $fallas
         Invoke-Paso 'Quitar del menú Inicio' { Remove-SisAcceso } $fallas
         Invoke-Paso 'Quitar de Aplicaciones' { Remove-SisPrograma $script:Nombre } $fallas
     }

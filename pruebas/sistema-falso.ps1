@@ -4,7 +4,7 @@ function New-Falso {
         Admin = $true; Compilacion = 20348; Es64 = $true
         Perfiles = @('Domain', 'Private', 'Public' | ForEach-Object { [pscustomobject]@{ Nombre = $_; Activo = $true; PermiteReglasLocales = $true } })
         Reglas = New-Object Collections.ArrayList; SiguienteId = 1
-        Servicios = @{}; Programas = @{}; Acceso = $null; Legibles = @(); Auditoria = 1; CarpetasProtegidas = @()
+        Servicios = @{}; Programas = @{}; Acceso = $null; Icono = $null; IconoAbierto = $false; Legibles = @(); Auditoria = 1; CarpetasProtegidas = @()
         Propias = @('192.168.1.10', '2001:db8:10:20::5')
         Sesion = [pscustomobject]@{ Tipo = 'Remota'; Direccion = '198.51.100.7' }
         Falla = @{}; Llamadas = New-Object Collections.ArrayList
@@ -51,6 +51,10 @@ function Get-SisMiSesion { $script:F.Sesion }
 function Get-SisAuditoria([string]$Guid) { Invoke-Falso 'Get-SisAuditoria'; $script:F.Auditoria }
 function Set-SisAuditoria([string]$Guid, [int]$Valor) { Invoke-Falso 'Set-SisAuditoria'; $script:F.Auditoria = $Valor }
 function Grant-SisLectura([string]$Archivo) { Invoke-Falso 'Grant-SisLectura'; $script:F.Legibles += $Archivo }
+function Set-SisIcono([string]$Nombre, [string]$Xml) { Invoke-Falso 'Set-SisIcono'; $script:F.Icono = $Xml }
+function Start-SisIcono([string]$Nombre) { Invoke-Falso 'Start-SisIcono'; if (-not $script:F.Icono) { throw 'no existe la tarea' }; $script:F.IconoAbierto = $true }
+function Stop-SisIcono([string]$Programa) { Invoke-Falso 'Stop-SisIcono'; $script:F.IconoAbierto = $false }
+function Remove-SisIcono([string]$Nombre) { Invoke-Falso 'Remove-SisIcono'; $script:F.Icono = $null }
 function Get-SisRutaAcceso { 'acceso' }
 function Set-SisAcceso([string]$Programa) { Invoke-Falso 'Set-SisAcceso'; $script:F.Acceso = $Programa }
 function Remove-SisAcceso { Invoke-Falso 'Remove-SisAcceso'; $script:F.Acceso = $null }

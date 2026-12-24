@@ -143,6 +143,30 @@ function Grant-SisLectura([string]$Archivo) { [void](Invoke-SisPrograma 'icacls.
 
 function Get-SisRutaAcceso { Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Beiton IDS.lnk' }
 
+function Set-SisIcono([string]$Nombre, [string]$Xml) { [void](Register-ScheduledTask -TaskName $Nombre -Xml $Xml -Force -ErrorAction Stop) }
+
+function Start-SisIcono([string]$Nombre) {
+    # En la sesión de quien instala (4 = la que se indica). A los demás les sale al entrar.
+    $tareas = New-Object -ComObject Schedule.Service
+    $tareas.Connect()
+    [void]$tareas.GetFolder('\').GetTask($Nombre).RunEx($null, 4, (Get-Process -Id $PID).SessionId, $null)
+}
+
+function Stop-SisIcono([string]$Programa) {
+    # Solo los que son este programa y están como icono; el panel abierto no se cierra.
+    foreach ($p in @(Get-CimInstance -ClassName Win32_Process -Filter "Name='$(Split-Path $Programa -Leaf)'" -OperationTimeoutSec 30 -ErrorAction Stop)) {
+        if ($p.ExecutablePath -ne $Programa -or $p.CommandLine -notmatch '\sicono\s*$') { continue }
+        $proceso = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
+        if (-not $proceso) { continue }
+        Stop-Process -InputObject $proceso -Force -ErrorAction Stop
+        if (-not $proceso.WaitForExit(10000)) { throw 'El icono de Beiton IDS no se cerró.' }
+    }
+}
+
+function Remove-SisIcono([string]$Nombre) {
+    if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
+}
+
 function Set-SisAcceso([string]$Programa) {
     # El acceso del menú Inicio, para todos los usuarios.
     $acceso = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-SisRutaAcceso))

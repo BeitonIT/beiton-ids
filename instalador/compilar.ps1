@@ -45,8 +45,14 @@ function New-ProgramaIDS {
         if ($Prueba) { $texto = $texto.Replace('requireAdministrator', 'asInvoker'); $Simbolos += 'PRUEBA' }
         [IO.File]::WriteAllText($manifiesto, $texto)
         $icono = Join-Path $trabajo 'icono.ico'; New-IconoIDS $icono
+        # El diseño lo comparten todas las ventanas.
+        $diseno = Join-Path (Split-Path $PSScriptRoot -Parent) 'diseno'
+        $Codigo += Join-Path $diseno 'Diseno.cs'
+        $Recursos = $Recursos + @{ 'Estilos.xaml' = (Join-Path $diseno 'Estilos.xaml') }
+        $net = Split-Path $csc
         $argumentos = @('/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/optimize+', '/warnaserror+', "/out:$Salida", "/win32manifest:$manifiesto", "/win32icon:$icono",
-            '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', "/r:$([PSObject].Assembly.Location)")
+            '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:System.Xaml.dll',
+            "/r:$net\WPF\PresentationFramework.dll", "/r:$net\WPF\PresentationCore.dll", "/r:$net\WPF\WindowsBase.dll", "/r:$net\WPF\UIAutomationTypes.dll", "/r:$([PSObject].Assembly.Location)")
         foreach ($n in $Recursos.Keys) { $argumentos += "/resource:$($Recursos[$n]),$n" }
         if ($Simbolos) { $argumentos += "/define:$($Simbolos -join ';')" }
         $dicho = & $csc @argumentos @Codigo $datos
@@ -57,9 +63,9 @@ function New-ProgramaIDS {
 function New-PanelIDS {
     param([string]$Salida, [string]$Paquete, [string]$Version, [string]$ScriptPrueba)
     $panel = Join-Path (Split-Path $PSScriptRoot -Parent) 'panel'
-    $recursos = @{ '1-sistema.ps1' = (Join-Path $Paquete 'sistema.ps1'); '2-nucleo.ps1' = (Join-Path $Paquete 'nucleo.ps1') }
+    $recursos = @{ '1-sistema.ps1' = (Join-Path $Paquete 'sistema.ps1'); '2-nucleo.ps1' = (Join-Path $Paquete 'nucleo.ps1'); 'Panel.xaml' = (Join-Path $panel 'Panel.xaml') }
     if ($ScriptPrueba) { $recursos['3-prueba.ps1'] = $ScriptPrueba }
-    New-ProgramaIDS -Salida $Salida -Titulo 'Beiton IDS' -Codigo (Join-Path $panel 'Panel.cs'), (Join-Path $panel 'Lector.cs') -Recursos $recursos -Version $Version -Prueba:([bool]$ScriptPrueba)
+    New-ProgramaIDS -Salida $Salida -Titulo 'Beiton IDS' -Codigo ('Panel.cs', 'Lector.cs', 'Vigia.cs', 'Icono.cs' | ForEach-Object { Join-Path $panel $_ }) -Recursos $recursos -Version $Version -Prueba:([bool]$ScriptPrueba)
 }
 
 function New-InstaladorIDS {
@@ -69,6 +75,7 @@ function New-InstaladorIDS {
     $contenido = Join-Path ([IO.Path]::GetTempPath()) ('beitonids-contenido-' + [Guid]::NewGuid().ToString('N'))
     $soloQuitar = "$contenido-quitar"
     $codigo = Join-Path $PSScriptRoot 'Instalador.cs'
+    $ventana = Join-Path $PSScriptRoot 'Ventana.xaml'
     try {
         [void](New-Item -ItemType Directory -Path $soloQuitar)
         foreach ($a in 'desinstalar.ps1', 'nucleo.ps1', 'sistema.ps1') { Copy-Item -LiteralPath (Join-Path $Paquete $a) -Destination $soloQuitar }
@@ -77,11 +84,11 @@ function New-InstaladorIDS {
         # La licencia de IPBan pide que su aviso vaya con el programa.
         Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'TERCEROS.md') -Destination $contenido
         Copy-Item -LiteralPath $Zip -Destination (Join-Path $contenido 'IPBan-Windows-x64_4_1_0.zip')
-        New-ProgramaIDS -Salida (Join-Path $contenido 'Beiton-IDS-Quitar.exe') -Titulo 'Quitar Beiton IDS' -Codigo $codigo -Recursos @{ 'paquete.zip' = "$soloQuitar.zip" } -Version $Version -Simbolos 'QUITAR' -Prueba:$Prueba
+        New-ProgramaIDS -Salida (Join-Path $contenido 'Beiton-IDS-Quitar.exe') -Titulo 'Quitar Beiton IDS' -Codigo $codigo -Recursos @{ 'paquete.zip' = "$soloQuitar.zip"; 'Ventana.xaml' = $ventana } -Version $Version -Simbolos 'QUITAR' -Prueba:$Prueba
         # En las pruebas de la ventana basta un archivo cualquiera: el panel tiene la suya.
         if ($Prueba) { [IO.File]::WriteAllText((Join-Path $contenido 'Beiton-IDS.exe'), 'no es un programa') }
         else { New-PanelIDS -Salida (Join-Path $contenido 'Beiton-IDS.exe') -Paquete $Paquete -Version $Version }
         [IO.Compression.ZipFile]::CreateFromDirectory($contenido, "$contenido.zip")
-        New-ProgramaIDS -Salida $Salida -Titulo 'Instalar Beiton IDS' -Codigo $codigo -Recursos @{ 'paquete.zip' = "$contenido.zip" } -Version $Version -Prueba:$Prueba
+        New-ProgramaIDS -Salida $Salida -Titulo 'Instalar Beiton IDS' -Codigo $codigo -Recursos @{ 'paquete.zip' = "$contenido.zip"; 'Ventana.xaml' = $ventana } -Version $Version -Prueba:$Prueba
     } finally { foreach ($c in $contenido, $soloQuitar, "$contenido.zip", "$soloQuitar.zip") { if (Test-Path -LiteralPath $c) { Remove-Item -LiteralPath $c -Recurse -Force } } }
 }

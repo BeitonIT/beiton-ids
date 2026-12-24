@@ -12,7 +12,7 @@ Requisitos: Windows 10 (1607), 11 o Server 2016 o posterior, de 64 bits, con el 
 
 ## 2. Instalar (no bloquea a nadie)
 
-Doble clic en `Beiton-IDS-Instalar-0.3.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
+Doble clic en `Beiton-IDS-Instalar-0.4.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
 editor es desconocido.
 
 La ventana ya trae la red del equipo y la dirección desde la que estás conectado. Agrega las que falten, marca la casilla y presiona
@@ -31,6 +31,7 @@ Lo que cambia en el servidor:
 | Servicio | `BeitonIDS`, como SYSTEM: necesita leer el registro de Seguridad y cambiar el firewall |
 | Auditoría de Windows | Se registran los inicios de sesión fallidos. Se anota cómo estaba |
 | Menú Inicio | «Beiton IDS», el panel |
+| Programador de tareas | «Beiton IDS - icono»: muestra el icono al entrar un administrador. Corre con sus permisos, porque el registro no lo puede leer nadie más, y solo lee |
 | Aplicaciones de Windows | «Beiton IDS», para quitarlo |
 | Reglas del firewall | Solo con el nombre `BeitonIDS_…`, y solo cuando hay bloqueos |
 
@@ -40,11 +41,13 @@ Menú Inicio → **Beiton IDS**. Solo se abre en el propio equipo y pide permiso
 
 - **Inicio:** si observa, bloquea o está apagado, los intentos de las últimas 24 horas y lo que haya que atender. Aquí se quitan todos los bloqueos.
 - **Bloqueos:** dirección, servicio, usuario intentado, desde y hasta cuándo. Marca una o varias y presiona **Desbloquear** (tarda hasta medio minuto).
-- **Avisos:** cada bloqueo y desbloqueo, con un contador de los nuevos en el menú. Mientras el panel está abierto, aunque esté minimizado, Windows
-  también avisa de cada bloqueo. Todo se queda en el equipo: no se manda nada por correo ni por internet.
+- **Avisos:** cada bloqueo y desbloqueo, con un contador de los nuevos en el menú. Todo se queda en el equipo: no se manda nada por correo ni por internet.
 - **Registro:** lo que ha pasado, con buscador. Muestra a lo más los últimos 1000 renglones; el archivo completo es `C:\Program Files\BeitonIDS\motor\logfile.txt`.
 - **Redes seguras:** las que nunca se bloquean. No se guarda si falta la red del equipo o la dirección desde la que estás conectado.
 - **Ajustes:** observar o bloquear, cuántos intentos y por cuánto tiempo.
+
+**El icono junto al reloj** sale solo cuando entra un administrador y avisa de cada bloqueo, aunque el panel esté cerrado. Windows puede guardarlo en
+la flecha «^»; arrástralo a la barra para verlo siempre. Con un clic abre el panel. Si lo cierras, vuelve la próxima vez que entres.
 
 ## 4. Activar el bloqueo
 
@@ -95,10 +98,11 @@ local no sirve: IPBan no cuenta las direcciones privadas.
 | 1 | En observación, 6 intentos fallidos desde fuera | Salen en Registro con la dirección correcta; 0 bloqueadas | |
 | 2 | En Ajustes, bloquear 5 minutos, y 5 intentos desde fuera | Se bloquea en unos 15 s y sale en el panel con su servicio y sus fechas | |
 | 2b | Desbloquearla desde el panel | Se suelta en menos de medio minuto y desde fuera se puede volver a entrar | |
+| 2c | Con el panel cerrado, provocar otro bloqueo | El icono junto al reloj avisa; al darle clic, Windows pide permiso y abre el panel | |
 | 3 | Esperar 5 minutos | Se suelta sola | |
 | 4 | 10 intentos fallidos desde una red segura **pública** | Nunca se bloquea | |
 | 5 | Lo mismo por IPv6, si el servidor lo tiene | Igual que en IPv4 | |
-| 6 | Reiniciar con un bloqueo vigente | El bloqueo sigue | |
+| 6 | Reiniciar con un bloqueo vigente | El bloqueo sigue, y el icono sale al entrar | |
 | 7 | Quitar los bloqueos desde la consola, con la red desconectada | Queda en 0 y no vuelve al reiniciar | |
 | 8 | Conexiones hacia afuera, varias veces: `Get-NetTCPConnection -OwningProcess (Get-CimInstance Win32_Service -Filter "Name='BeitonIDS'").ProcessId` | Solo la consulta a `api.ipban.com` | |
 | 9 | Memoria, CPU y tamaño del registro después de un día (`revisar.ps1`) | Se anota | |

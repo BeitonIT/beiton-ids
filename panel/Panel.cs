@@ -1,36 +1,60 @@
 // Panel de Beiton IDS. Se abre a mano, como administrador, y solo en el propio equipo: no escucha en ningún puerto.
 // Lee con Lector.cs. Todo lo que cambia algo lo hacen las funciones de nucleo.ps1, que lleva dentro.
+// Con «icono» como argumento es solo el icono junto al reloj (Icono.cs).
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Drawing;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 
 static class Programa
 {
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr ventana);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr ventana, int como);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr ventana);
+
     [STAThread]
     static int Main(string[] args)
     {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length == 1 && args[0] == "icono") return Icono.Correr();
         bool primero;
         using (new Mutex(true, "BeitonIDS-panel" + (args.Length > 0 ? Guid.NewGuid().ToString() : ""), out primero))
         {
-            if (!primero) { MessageBox.Show("El panel de Beiton IDS ya está abierto.", "Beiton IDS"); return 1; }
+            if (!primero) { TraerAlFrente(); return 0; }
+            var app = Diseno.Iniciar();
             using (var motor = new Motor())
             {
                 var panel = new Panel(motor, args);
-                Application.Run(panel);
+                app.Run(panel);
                 return panel.Falla ? 1 : 0;
             }
         }
+    }
+
+    static void TraerAlFrente()
+    {
+        using (var yo = Process.GetCurrentProcess())
+            foreach (var p in Process.GetProcessesByName(yo.ProcessName))
+                using (p)
+                {
+                    // El icono es el mismo programa, pero no tiene ventana.
+                    if (p.Id == yo.Id || p.SessionId != yo.SessionId || p.MainWindowHandle == IntPtr.Zero) continue;
+                    if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9);
+                    SetForegroundWindow(p.MainWindowHandle);
+                }
     }
 }
 
@@ -87,97 +111,101 @@ sealed class Motor : IDisposable
     public void Dispose() { if (espacio != null) espacio.Dispose(); }
 }
 
-sealed class Panel : Form
+// Un renglón de cualquiera de las tablas.
+public sealed class Renglon
 {
-    static readonly Color Oscuro = Color.FromArgb(24, 38, 52);
-    static readonly Color Elegido = Color.FromArgb(44, 66, 88);
-    static readonly Color Verde = Color.FromArgb(20, 110, 50);
-    static readonly Color Ambar = Color.FromArgb(150, 90, 0);
-    static readonly Color Rojo = Color.FromArgb(170, 30, 30);
-    static readonly Color Gris = Color.FromArgb(90, 98, 106);
+    public DateTime Fecha { get; set; }
+    public DateTime? Hasta { get; set; }
+    public string Que { get; set; }
+    public string Direccion { get; set; }
+    public string Servicio { get; set; }
+    public string Usuario { get; set; }
+    public long Intentos { get; set; }
+    public bool Nuevo { get; set; }
+    public string Tono { get { return Que == null ? "" : Que == "Bloqueo" ? "mal" : Que == "Intento fallido" ? "ojo" : Que.StartsWith("Desbloqueo") ? "bien" : ""; } }
+}
 
+// Un número con sus botones de más y menos.
+sealed class Numero
+{
+    readonly TextBox caja;
+    readonly int minimo, maximo;
+    public event Action Cambio;
+
+    public Numero(TextBox caja, Button menos, Button mas, int minimo, int maximo)
+    {
+        this.caja = caja; this.minimo = minimo; this.maximo = maximo;
+        menos.Click += delegate { Valor = Valor - 1; };
+        mas.Click += delegate { Valor = Valor + 1; };
+        caja.PreviewTextInput += delegate(object s, TextCompositionEventArgs e) { e.Handled = !e.Text.All(c => c >= '0' && c <= '9'); };
+        caja.PreviewKeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.Key == Key.Up) { Valor = Valor + 1; e.Handled = true; }
+            if (e.Key == Key.Down) { Valor = Valor - 1; e.Handled = true; }
+        };
+        caja.LostKeyboardFocus += delegate { Valor = Valor; };
+        caja.TextChanged += delegate { if (Cambio != null) Cambio(); };
+    }
+
+    public int Valor
+    {
+        get { int n; return int.TryParse(caja.Text, out n) ? Math.Max(minimo, Math.Min(maximo, n)) : minimo; }
+        set { string t = Math.Max(minimo, Math.Min(maximo, value)).ToString(); if (caja.Text != t) caja.Text = t; }
+    }
+}
+
+sealed class Panel : Window
+{
     readonly Motor motor;
     readonly string[] args;
-    readonly Dictionary<string, Control> paginas = new Dictionary<string, Control>();
-    readonly Dictionary<string, Button> menu = new Dictionary<string, Button>();
-    readonly TableLayoutPanel contenido = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.White, ColumnCount = 1, RowCount = 1 };
-    readonly Label aviso = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 44, Padding = new Padding(20, 4, 20, 4), TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.White };
-    readonly ProgressBar avance = new ProgressBar { Dock = DockStyle.Bottom, Height = 5, Style = ProgressBarStyle.Marquee, Visible = false };
-    readonly System.Windows.Forms.Timer reloj = new System.Windows.Forms.Timer { Interval = 15000 };
-
-    readonly Label modo = new Label { AutoSize = true, Font = new Font("Segoe UI Semibold", 15f) };
-    readonly Label detalle = new Label { AutoSize = true, MaximumSize = new Size(700, 0), ForeColor = Gris };
-    readonly Label problemas = new Label { AutoSize = true, MaximumSize = new Size(700, 0), Margin = new Padding(3, 10, 3, 10) };
-    readonly Label[] cifras = new Label[3];
-    readonly Button emergencia = Boton("Quitar todos los bloqueos");
-    readonly Button encender = Boton("Volver a observar");
-    readonly DataGridView bloqueos = Tabla("Dirección", 150, "Servicio", 75, "Usuario", 130, "Intentos", 70, "Desde", 150, "Hasta", 150);
-    readonly Button soltar = Boton("Desbloquear");
-    readonly Label sinBloqueos = new Label { AutoSize = true, ForeColor = Gris };
-    readonly DataGridView registro = Tabla("Fecha", 165, "Qué pasó", 190, "Dirección", 150, "Servicio", 80, "Usuario", 130);
-    readonly DataGridView avisos = Tabla("Fecha", 165, "Aviso", 190, "Dirección", 190, "Usuario", 160);
-    readonly Label resumenAvisos = new Label { AutoSize = true, ForeColor = Gris };
-    readonly Button vistos = Boton("Marcar como vistos");
-    readonly Font negrita = new Font("Segoe UI", 9.75f, FontStyle.Bold);
-    readonly NotifyIcon globo = new NotifyIcon();
-    readonly TextBox buscar = new TextBox { Width = 260, AccessibleName = "Buscar en el registro" };
-    readonly TextBox redes = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 10f), Dock = DockStyle.Fill, AccessibleName = "Redes seguras" };
-    readonly Button guardarRedes = Boton("Guardar");
-    readonly RadioButton observar = new RadioButton { AutoSize = true, Text = "Solo observar: anota los intentos y no bloquea a nadie" };
-    readonly RadioButton bloquear = new RadioButton { AutoSize = true, Text = "Bloquear a quien falle demasiadas veces" };
-    readonly NumericUpDown intentos = new NumericUpDown { Minimum = 3, Maximum = 50, Width = 70, AccessibleName = "Intentos fallidos" };
-    readonly NumericUpDown horas = new NumericUpDown { Minimum = 0, Maximum = 720, Width = 70, AccessibleName = "Horas de bloqueo" };
-    readonly NumericUpDown minutos = new NumericUpDown { Minimum = 0, Maximum = 59, Width = 70, AccessibleName = "Minutos de bloqueo" };
-    readonly TextBox miDireccion = new TextBox { Width = 220, AccessibleName = "Tu dirección" };
-    readonly Label pideDireccion = new Label { AutoSize = true, MaximumSize = new Size(680, 0), Text = "No se pudo saber desde qué dirección estás conectado. Escríbela para no dejarte fuera:" };
-    readonly Button guardarAjustes = Boton("Guardar");
+    readonly FrameworkElement raiz;
+    readonly DispatcherTimer reloj = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+    readonly Dictionary<string, FrameworkElement> paginas = new Dictionary<string, FrameworkElement>();
+    readonly DataGrid bloqueos, avisos, registro;
+    readonly TextBox buscar, redes, miDireccion;
+    readonly RadioButton observar, bloquear;
+    readonly Numero intentos, horas, minutos;
+    readonly Button soltar, vistos, encender, emergencia, guardarRedes, guardarAjustes, actualizar;
 
     List<Suceso> sucesos = new List<Suceso>();
-    DateTime visto = DateTime.MinValue, ultimoAviso = DateTime.MinValue, avisado = DateTime.MaxValue;
-    string textoGlobo = "";
+    DateTime visto = DateTime.MinValue, ultimoAviso = DateTime.MinValue;
     string motorCarpeta, baseDatos;
-    bool observando = true, corriendo, ocupado, cambiandoCampos, redesTocadas, ajustesTocados;
+    bool observando = true, corriendo, ocupado, cambiandoCampos, redesTocadas, ajustesTocados, cerrarSinPreguntar, conFalla;
+    TaskCompletionSource<bool> respuesta;
+    IInputElement antesDePreguntar;
     public bool Falla = false;
+
+    T El<T>(string nombre) where T : class { return (T)raiz.FindName(nombre); }
+    TextBlock Texto(string nombre) { return El<TextBlock>(nombre); }
 
     public Panel(Motor motor, string[] args)
     {
         this.motor = motor;
         this.args = args;
-        Text = "Beiton IDS";
-        Font = new Font("Segoe UI", 9.75f);
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(1040, 620);
-        MinimumSize = new Size(960, 540);
-        StartPosition = FormStartPosition.CenterScreen;
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Title = "Beiton IDS";
+        Width = 1120; Height = 720; MinWidth = 960; MinHeight = 560;
+        raiz = Diseno.Cargar(this, "Panel.xaml");
 
-        contenido.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        contenido.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        contenido.Padding = new Padding(20, 16, 20, 8);
-        var lado = new FlowLayoutPanel { Dock = DockStyle.Left, Width = 180, BackColor = Oscuro, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        lado.Controls.Add(new Label { Text = "Beiton IDS", ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 14f), AutoSize = true, Margin = new Padding(16, 18, 0, 18) });
-        Controls.Add(contenido);
-        Controls.Add(aviso);
-        Controls.Add(avance);
-        Controls.Add(lado);
+        foreach (var nombre in new[] { "Inicio", "Bloqueos", "Avisos", "Registro", "Redes", "Ajustes" })
+        {
+            string cual = nombre;
+            paginas[cual] = El<FrameworkElement>("pagina" + cual);
+            El<RadioButton>("ir" + cual).Checked += delegate { foreach (var p in paginas) p.Value.Ver(p.Key == cual); if (!ocupado && !conFalla) Decir("", "Verde"); };
+        }
+        bloqueos = El<DataGrid>("bloqueos"); avisos = El<DataGrid>("avisos"); registro = El<DataGrid>("registro");
+        buscar = El<TextBox>("buscar"); redes = El<TextBox>("redes"); miDireccion = El<TextBox>("miDireccion");
+        observar = El<RadioButton>("observar"); bloquear = El<RadioButton>("bloquear");
+        soltar = El<Button>("soltar"); vistos = El<Button>("vistos"); encender = El<Button>("encender"); emergencia = El<Button>("emergencia");
+        guardarRedes = El<Button>("guardarRedes"); guardarAjustes = El<Button>("guardarAjustes"); actualizar = El<Button>("actualizar");
+        intentos = new Numero(El<TextBox>("intentos"), El<Button>("intentosMenos"), El<Button>("intentosMas"), 3, 50);
+        horas = new Numero(El<TextBox>("horas"), El<Button>("horasMenos"), El<Button>("horasMas"), 0, 720);
+        minutos = new Numero(El<TextBox>("minutos"), El<Button>("minutosMenos"), El<Button>("minutosMas"), 0, 59);
 
-        Pagina(lado, "Inicio", Inicio());
-        Pagina(lado, "Bloqueos", Bloqueos());
-        Pagina(lado, "Avisos", Avisos());
-        Pagina(lado, "Registro", Registro());
-        Pagina(lado, "Redes seguras", Redes());
-        Pagina(lado, "Ajustes", Ajustes());
-        Ir("Inicio");
-
-        globo.Icon = Icon;
-        globo.Text = "Beiton IDS";
-        EventHandler abrir = delegate { if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); Ir("Avisos"); };
-        globo.BalloonTipClicked += abrir;
-        globo.Click += abrir;
-        globo.Visible = args.Length == 0;
-        reloj.Tick += async delegate { if (!ocupado) await LeerDatos(); };
-        Shown += async delegate
+        Conectar();
+#if PRUEBA
+        if (args.Length > 0) Diseno.Esconder(this);
+#endif
+        Loaded += async delegate
         {
             await Hacer("Leyendo…", null, null, null);
             reloj.Start();
@@ -185,156 +213,56 @@ sealed class Panel : Form
             if (args.Length > 0) await Automatico();
 #endif
         };
-        FormClosing += delegate(object s, FormClosingEventArgs e)
+        Closing += async delegate(object s, System.ComponentModel.CancelEventArgs e)
         {
-            if (e.CloseReason != CloseReason.UserClosing) return;
-            if (ocupado) { Decir("Espera a que termine.", Ambar); e.Cancel = true; }
-            else if ((redesTocadas || ajustesTocados) && !Confirmar("Hay cambios sin guardar. ¿Cerrar de todos modos?")) e.Cancel = true;
+            if (cerrarSinPreguntar) return;
+            if (ocupado) { Decir("Espera a que termine.", "Ambar"); e.Cancel = true; return; }
+            if (!redesTocadas && !ajustesTocados) return;
+            e.Cancel = true;
+            if (respuesta == null && await Confirmar("Hay cambios sin guardar", "Si cierras ahora, se pierden.", "Cerrar sin guardar")) { cerrarSinPreguntar = true; Close(); }
         };
-        FormClosed += delegate { reloj.Stop(); globo.Dispose(); };
+        Closed += delegate { reloj.Stop(); };
     }
 
-    // ---------- Páginas ----------
-
-    static Button Boton(string texto) { return new Button { Text = texto, AutoSize = true, MinimumSize = new Size(110, 32), FlatStyle = FlatStyle.System, Margin = new Padding(3, 3, 8, 3) }; }
-    static Label Texto(string texto) { return new Label { Text = texto, AutoSize = true, MaximumSize = new Size(700, 0), Margin = new Padding(3, 3, 3, 10), ForeColor = Gris }; }
-
-    static DataGridView Tabla(params object[] columnas)
+    void Conectar()
     {
-        var t = new DataGridView
-        {
-            Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect, BackgroundColor = Color.White, BorderStyle = BorderStyle.FixedSingle, GridColor = Color.FromArgb(225, 229, 233),
-            CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, EnableHeadersVisualStyles = false, ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
-            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
-        };
-        t.ColumnHeadersDefaultCellStyle.BackColor = t.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(240, 243, 246);
-        t.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.Black;
-        t.DefaultCellStyle.SelectionBackColor = Color.FromArgb(207, 224, 240);
-        t.DefaultCellStyle.SelectionForeColor = Color.Black;
-        for (int i = 0; i < columnas.Length; i += 2)
-            t.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = (string)columnas[i], FillWeight = (int)columnas[i + 1], MinimumWidth = 50 });
-        return t;
-    }
-
-    // Renglones de arriba abajo; el que se marca toma el espacio que sobra.
-    static TableLayoutPanel Hoja(string titulo, int crece, params Control[] cosas)
-    {
-        var h = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoScroll = crece < 0 };
-        h.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        h.Controls.Add(new Label { Text = titulo, AutoSize = true, Font = new Font("Segoe UI Semibold", 15f), Margin = new Padding(3, 0, 3, 8) }, 0, 0);
-        h.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        for (int i = 0; i < cosas.Length; i++)
-        {
-            h.RowStyles.Add(i == crece ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
-            h.Controls.Add(cosas[i], 0, i + 1);
-        }
-        if (crece < 0) { h.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); h.Controls.Add(new Label(), 0, cosas.Length + 1); }
-        return h;
-    }
-
-    static FlowLayoutPanel Fila(params Control[] cosas)
-    {
-        var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 6) };
-        foreach (var c in cosas) { if (c is Label) c.Margin = new Padding(3, 9, 3, 3); f.Controls.Add(c); }
-        return f;
-    }
-
-    void Pagina(Control lado, string nombre, Control hoja)
-    {
-        var b = new Button { Text = nombre, Width = 180, Height = 42, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Oscuro, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 0, 0), Margin = new Padding(0) };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = Elegido;
-        b.Click += delegate { Ir(nombre); };
-        lado.Controls.Add(b);
-        menu[nombre] = b;
-        paginas[nombre] = hoja;
-    }
-
-    void Ir(string nombre)
-    {
-        contenido.SuspendLayout();
-        contenido.Controls.Clear();
-        contenido.Controls.Add(paginas[nombre], 0, 0);
-        contenido.ResumeLayout();
-        foreach (var m in menu) m.Value.BackColor = m.Key == nombre ? Elegido : Oscuro;
-    }
-
-    Control Inicio()
-    {
-        var fila = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 14, 0, 6) };
-        string[] nombres = { "Direcciones bloqueadas ahora", "Intentos fallidos en 24 horas", "Direcciones distintas en 24 horas" };
-        for (int i = 0; i < 3; i++)
-        {
-            var caja = new TableLayoutPanel { Width = 232, Height = 92, BackColor = Color.FromArgb(240, 243, 246), Margin = new Padding(3, 3, 12, 3), Padding = new Padding(10, 8, 6, 6) };
-            cifras[i] = new Label { Text = "–", AutoSize = true, Font = new Font("Segoe UI Semibold", 20f) };
-            caja.Controls.Add(cifras[i], 0, 0);
-            caja.Controls.Add(new Label { Text = nombres[i], AutoSize = true, ForeColor = Gris, Font = new Font("Segoe UI", 8.25f), Margin = new Padding(3, 0, 0, 0) }, 0, 1);
-            fila.Controls.Add(caja);
-        }
-        var actualizar = Boton("Actualizar");
+        reloj.Tick += async delegate { if (!ocupado) await LeerDatos(); };
         actualizar.Click += async delegate { await Hacer("Leyendo…", null, null, null); };
+        encender.Click += async delegate { await Hacer("Encendiendo…", "Resume-Observacion", null, "El servicio está observando: no bloquea a nadie."); };
         emergencia.Click += async delegate
         {
-            if (Confirmar("Se sueltan todas las direcciones y el servicio queda apagado, también después de reiniciar, hasta que lo vuelvas a encender.\n\n¿Quitar todos los bloqueos?"))
+            if (await Confirmar("¿Quitar todos los bloqueos?", "Se sueltan todas las direcciones y el servicio queda apagado, también después de reiniciar, hasta que lo vuelvas a encender.", "Quitar todos"))
                 await Hacer("Quitando los bloqueos…", "Clear-Bloqueos", null, "Listo: no queda ningún bloqueo y el servicio está apagado.");
         };
-        encender.Click += async delegate { await Hacer("Encendiendo…", "Resume-Observacion", null, "El servicio está observando: no bloquea a nadie."); };
-        encender.Visible = false;
-        return Hoja("Inicio", -1, modo, detalle, fila, problemas, Fila(actualizar, encender, emergencia));
-    }
-
-    Control Bloqueos()
-    {
-        soltar.Enabled = false;
-        bloqueos.SelectionChanged += delegate { soltar.Enabled = !ocupado && corriendo && bloqueos.SelectedRows.Count > 0; };
+        bloqueos.SelectionChanged += delegate { ActivarSoltar(); };
         soltar.Click += async delegate
         {
-            var elegidas = bloqueos.SelectedRows.Cast<DataGridViewRow>().Select(f => (string)f.Cells[0].Value).ToArray();
+            var elegidas = bloqueos.SelectedItems.Cast<Renglon>().Select(r => r.Direccion).ToArray();
             if (elegidas.Length == 0) return;
             string cuales = elegidas.Length == 1 ? elegidas[0] : elegidas.Length + " direcciones";
-            if (Confirmar("¿Desbloquear " + cuales + "?\n\nSi vuelve a fallar se bloquea otra vez. Para que nunca se bloquee, agrégala en Redes seguras."))
+            if (await Confirmar("¿Desbloquear " + cuales + "?", "Si vuelve a fallar se bloquea otra vez. Para que nunca se bloquee, agrégala en Redes seguras.", "Desbloquear"))
                 await Hacer("Desbloqueando… puede tardar medio minuto.", "Unblock-Direcciones", new Dictionary<string, object> { { "Direcciones", elegidas } }, "Desbloqueado: " + cuales + ".");
         };
-        return Hoja("Bloqueos", 1, sinBloqueos, bloqueos, Fila(soltar));
-    }
-
-    Control Avisos()
-    {
         vistos.Click += async delegate { await Hacer("Guardando…", "Set-AvisosVistos", new Dictionary<string, object> { { "Hasta", ultimoAviso } }, "Avisos vistos."); };
-        return Hoja("Avisos", 1, resumenAvisos, avisos, Fila(vistos));
-    }
-
-    Control Registro()
-    {
-        buscar.TextChanged += delegate { PintarRegistro(); };
-        return Hoja("Registro", 1, Fila(new Label { Text = "Buscar", AutoSize = true }, buscar), registro);
-    }
-
-    Control Redes()
-    {
+        buscar.TextChanged += delegate { Texto("pistaBuscar").Ver(buscar.Text.Length == 0); PintarRegistro(); };
         redes.TextChanged += delegate { if (!cambiandoCampos) redesTocadas = true; };
         guardarRedes.Click += async delegate { await Guardar(!observando, "Redes seguras guardadas."); };
-        return Hoja("Redes seguras", 1, Texto("Nunca se bloquean. Una por renglón: una dirección o una red, como 192.168.1.0/24. Lo que va después de # es una nota. " +
-            "No se guarda si falta la red de este equipo o la dirección desde la que estás conectado."), redes, Fila(guardarRedes));
-    }
-
-    Control Ajustes()
-    {
-        EventHandler toca = delegate { if (!cambiandoCampos) ajustesTocados = true; };
-        observar.CheckedChanged += toca;
-        intentos.ValueChanged += toca; horas.ValueChanged += toca; minutos.ValueChanged += toca;
+        Action toca = delegate { if (!cambiandoCampos) ajustesTocados = true; };
+        observar.Checked += delegate { toca(); };
+        bloquear.Checked += delegate { toca(); };
+        intentos.Cambio += toca; horas.Cambio += toca; minutos.Cambio += toca;
         guardarAjustes.Click += async delegate
         {
-            if (bloquear.Checked && observando && !Confirmar("Se va a empezar a bloquear. Estas redes nunca se bloquean:\n\n" + redes.Text.Trim() + "\n\n¿Están todas las direcciones desde donde se administra este equipo?")) return;
-            await Guardar(bloquear.Checked, bloquear.Checked ? "Guardado. El bloqueo está activo en unos 15 segundos." : "Guardado. Solo observa: no bloquea a nadie.");
+            bool bloquea = bloquear.IsChecked == true;
+            if (bloquea && observando && !await Confirmar("¿Empezar a bloquear?", "Estas redes nunca se bloquean:\n\n" + redes.Text.Trim() + "\n\nRevisa que estén todas las direcciones desde donde se administra este equipo.", "Empezar a bloquear")) return;
+            await Guardar(bloquea, bloquea ? "Guardado. El bloqueo está activo en unos 15 segundos." : "Guardado. Solo observa: no bloquea a nadie.");
         };
-        pideDireccion.Visible = miDireccion.Visible = false;
-        return Hoja("Ajustes", -1, observar, bloquear,
-            Fila(new Label { Text = "Bloquear después de", AutoSize = true }, intentos, new Label { Text = "intentos fallidos", AutoSize = true }),
-            Fila(new Label { Text = "Durante", AutoSize = true }, horas, new Label { Text = "horas y", AutoSize = true }, minutos, new Label { Text = "minutos", AutoSize = true }),
-            Texto("Al bloquear se cierran todos los puertos de este equipo a esa dirección."), pideDireccion, miDireccion, Fila(guardarAjustes));
+        El<Button>("preguntaSi").Click += delegate { Contestar(true); };
+        El<Button>("preguntaNo").Click += delegate { Contestar(false); };
+        PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Escape && respuesta != null) { e.Handled = true; Contestar(false); } };
     }
+
+    void ActivarSoltar() { soltar.IsEnabled = corriendo && bloqueos.SelectedItems.Count > 0; }
 
     // ---------- Datos ----------
 
@@ -348,34 +276,49 @@ sealed class Panel : Form
         baseDatos = Dato(e, "BaseDatos");
         observando = Si(e, "Observando");
         corriendo = Si(e, "Corriendo");
-        modo.Text = corriendo ? Dato(e, "Modo") : "Apagado";
-        modo.ForeColor = !corriendo ? Rojo : observando ? Ambar : Verde;
-        detalle.Text = "Beiton IDS " + Dato(e, "VersionIDS") + " · IPBan " + Dato(e, "Version") + (corriendo ? " · " + Dato(e, "MemoriaMB") + " MB de memoria" : "");
+        visto = Vigia.Fecha(Dato(e, "AvisosVistos"));
+        int m = int.Parse(Dato(e, "Minutos")), veces = int.Parse(Dato(e, "Intentos"));
+
+        string color = !corriendo ? "Rojo" : observando ? "Ambar" : "Verde";
+        El<Border>("estado").Background = Diseno.Color(color + "Suave");
+        El<Border>("estadoCirculo").Background = Diseno.Color(color);
+        Texto("estadoIcono").Text = !corriendo ? "\uE7E8" : observando ? "\uE7B3" : "\uE73E";
+        Texto("modo").Text = !corriendo ? "Apagado" : observando ? "Observando" : "Bloqueo activo";
+        Texto("modo").Foreground = Diseno.Color(color);
+        Texto("detalle").Text = !corriendo ? "No vigila ni bloquea a nadie." : observando ? "Anota los intentos fallidos y no bloquea a nadie. Para bloquear, ve a Ajustes." :
+            "Bloquea durante " + Duracion(m) + " a quien falle " + veces + " veces.";
+        Texto("version").Text = "Versión " + Dato(e, "VersionIDS") + "\nIPBan " + Dato(e, "Version") + (corriendo ? " · " + Dato(e, "MemoriaMB") + " MB" : "");
+        encender.Ver(!corriendo);
+
         var lista = new List<string>();
         var crudos = e.Properties["Problemas"].Value;
         if (crudos is PSObject) crudos = ((PSObject)crudos).BaseObject;
-        if (crudos is IEnumerable) foreach (var p in (IEnumerable)crudos) lista.Add("• " + p);
-        problemas.Text = lista.Count == 0 ? "Sin problemas." : string.Join("\n", lista);
-        problemas.ForeColor = lista.Count == 0 ? Verde : Rojo;
-        encender.Visible = !corriendo;
-        DateTime fecha;
-        visto = DateTime.TryParseExact(Dato(e, "AvisosVistos"), "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out fecha) ? fecha : DateTime.MinValue;
+        if (crudos is IEnumerable) foreach (var p in (IEnumerable)crudos) lista.Add(p.ToString());
+        Texto("problemas").Text = string.Join("\n", lista);
+        El<Border>("cajaProblemas").Ver(lista.Count > 0);
+
         cambiandoCampos = true;
         try
         {
             if (!redesTocadas) redes.Text = Dato(e, "Redes").Replace("\r\n", "\n").Replace("\n", "\r\n");
             if (!ajustesTocados)
             {
-                observar.Checked = observando;
-                bloquear.Checked = !observando;
-                int m = int.Parse(Dato(e, "Minutos"));
-                horas.Value = Math.Min(720, m / 60);
-                minutos.Value = m % 60;
-                intentos.Value = Math.Max(3, Math.Min(50, int.Parse(Dato(e, "Intentos"))));
+                observar.IsChecked = observando;
+                bloquear.IsChecked = !observando;
+                horas.Valor = m / 60;
+                minutos.Valor = m % 60;
+                intentos.Valor = veces;
             }
         }
         finally { cambiandoCampos = false; }
-        pideDireccion.Visible = miDireccion.Visible = Dato(e, "Sesion") == "Desconocida";
+        El<Border>("cajaDireccion").Ver(Dato(e, "Sesion") == "Desconocida");
+        ActivarSoltar();
+    }
+
+    static string Duracion(int m)
+    {
+        string h = m / 60 == 1 ? "1 hora" : m / 60 + " horas", r = m % 60 == 1 ? "1 minuto" : m % 60 + " minutos";
+        return m < 60 ? r : m % 60 == 0 ? h : h + " y " + r;
     }
 
     async Task LeerDatos()
@@ -386,67 +329,65 @@ sealed class Panel : Form
             string carpeta = motorCarpeta, archivo = baseDatos;
             var bloq = await Task.Run(() => Lector.Bloqueos(archivo));
             sucesos = await Task.Run(() => Lector.Registro(carpeta, 20000));
-            var marcadas = new HashSet<string>(bloqueos.SelectedRows.Cast<DataGridViewRow>().Select(f => (string)f.Cells[0].Value));
-            Llenar(bloqueos, bloq.Select(b => new object[] { b.Direccion, b.Servicio, b.Usuario, b.Intentos, b.Desde.ToString("dd/MM/yyyy HH:mm"), b.Hasta.HasValue ? b.Hasta.Value.ToString("dd/MM/yyyy HH:mm") : "Sin fecha" }));
-            foreach (DataGridViewRow f in bloqueos.Rows) f.Selected = marcadas.Contains((string)f.Cells[0].Value);
-            sinBloqueos.Text = bloq.Count == 0 ? (observando ? "No hay direcciones bloqueadas. Está observando: no bloquea a nadie." : "No hay direcciones bloqueadas.") : bloq.Count + (bloq.Count == 1 ? " dirección bloqueada" : " direcciones bloqueadas") + ". Marca las que quieras soltar.";
+            Llenar(bloqueos, bloq.Select(b => new Renglon { Direccion = b.Direccion, Servicio = b.Servicio, Usuario = b.Usuario, Intentos = b.Intentos, Fecha = b.Desde, Hasta = b.Hasta }));
+            Texto("resumenBloqueos").Text = bloq.Count == 0 ? (corriendo && observando ? "Está observando: no bloquea a nadie." : "") : "Marca las que quieras soltar. Con Ctrl marcas varias.";
+            El<FrameworkElement>("vacioBloqueos").Ver(bloq.Count == 0);
             var hoy = sucesos.Where(s => s.Cuando > DateTime.Now.AddDays(-1) && s.Que.StartsWith("Intento")).ToList();
-            cifras[0].Text = bloq.Count.ToString("N0");
-            cifras[1].Text = hoy.Count.ToString("N0") + (sucesos.Count >= 20000 ? "+" : "");
-            cifras[2].Text = hoy.Select(s => s.Direccion).Distinct().Count().ToString("N0");
+            Texto("cifra1").Text = bloq.Count.ToString("N0");
+            Texto("cifra2").Text = hoy.Count.ToString("N0") + (sucesos.Count >= 20000 ? "+" : "");
+            Texto("cifra3").Text = hoy.Select(s => s.Direccion).Distinct().Count().ToString("N0");
             PintarRegistro();
             PintarAvisos();
         }
-        catch (Exception e) { Decir("No se pudo leer lo que anota IPBan: " + e.Message, Rojo); }
+        catch (Exception e) { Decir("No se pudo leer lo que anota IPBan: " + e.Message, "Rojo"); }
     }
 
-    static void Llenar(DataGridView t, IEnumerable<object[]> filas)
+    // Si no cambió nada no se toca: así no se pierden el lugar, el orden ni lo marcado.
+    static void Llenar(DataGrid t, IEnumerable<Renglon> nuevos)
     {
-        int arriba = t.FirstDisplayedScrollingRowIndex;
-        t.SuspendLayout();
-        t.Rows.Clear();
-        foreach (var f in filas) t.Rows.Add(f);
-        t.ClearSelection();
-        if (arriba > 0 && arriba < t.Rows.Count) t.FirstDisplayedScrollingRowIndex = arriba;
-        t.ResumeLayout();
+        var lista = nuevos.ToList();
+        string firma = string.Join("\n", lista.Select(r => r.Fecha.Ticks + "|" + r.Hasta + "|" + r.Direccion + "|" + r.Que + "|" + r.Usuario + "|" + r.Servicio + "|" + r.Intentos + "|" + r.Nuevo));
+        if ((string)t.Tag == firma) return;
+        t.Tag = firma;
+        var marcadas = new HashSet<string>(t.SelectedItems.Cast<Renglon>().Select(r => r.Direccion));
+        var orden = t.Items.SortDescriptions.ToList();
+        var flechas = t.Columns.Select(c => c.SortDirection).ToList();
+        t.ItemsSource = lista;
+        foreach (var o in orden) t.Items.SortDescriptions.Add(o);
+        for (int i = 0; i < flechas.Count; i++) t.Columns[i].SortDirection = flechas[i];
+        if (t.Name == "bloqueos") foreach (var r in lista.Where(r => marcadas.Contains(r.Direccion))) t.SelectedItems.Add(r);
     }
+
+    static Renglon De(Suceso s, bool nuevo) { return new Renglon { Fecha = s.Cuando, Que = s.Que, Direccion = s.Direccion, Servicio = s.Servicio, Usuario = s.Usuario, Nuevo = nuevo }; }
 
     void PintarAvisos()
     {
-        // Lo más nuevo va primero.
-        var lista = sucesos.Where(s => s.Que == "Bloqueo" || s.Que.StartsWith("Desbloqueo")).ToList();
+        var lista = sucesos.Where(Vigia.EsAviso).ToList();
         ultimoAviso = lista.Count == 0 ? visto : lista.Max(s => s.Cuando);
         int nuevos = lista.Count(s => s.Cuando > visto);
-        Llenar(avisos, lista.Take(1000).Select(s => new object[] { s.Cuando.ToString("dd/MM/yyyy HH:mm:ss"), s.Que, s.Direccion, s.Usuario }));
-        for (int i = 0; i < avisos.Rows.Count; i++) if (lista[i].Cuando > visto) avisos.Rows[i].DefaultCellStyle.Font = negrita;
-        resumenAvisos.Text = lista.Count == 0 ? "Aquí sale cada bloqueo y desbloqueo. Todavía no hay ninguno." : nuevos == 0 ? "No hay avisos nuevos." : nuevos == 1 ? "1 aviso nuevo, en negritas." : nuevos + " avisos nuevos, en negritas.";
-        vistos.Enabled = nuevos > 0;
-        menu["Avisos"].Text = nuevos == 0 ? "Avisos" : "Avisos (" + (nuevos > 999 ? "999+" : nuevos.ToString()) + ")";
-
-        // Al abrir no se avisa de lo anterior: para eso está el contador. Después, un solo aviso por vuelta.
-        var recientes = lista.Where(s => s.Que == "Bloqueo" && s.Cuando > avisado).ToList();
-        if (recientes.Count > 0)
-        {
-            textoGlobo = recientes.Count == 1 ? "Se bloqueó " + recientes[0].Direccion + "." : "Se bloquearon " + recientes.Count + " direcciones.";
-            if (globo.Visible) globo.ShowBalloonTip(10000, "Beiton IDS", textoGlobo, ToolTipIcon.Warning);
-        }
-        avisado = ultimoAviso;
+        Llenar(avisos, lista.Take(1000).Select(s => De(s, s.Cuando > visto)));
+        Texto("resumenAvisos").Text = lista.Count == 0 ? "" : nuevos == 0 ? "No hay avisos nuevos." : nuevos == 1 ? "1 aviso nuevo, en negritas." : nuevos + " avisos nuevos, en negritas.";
+        El<FrameworkElement>("vacioAvisos").Ver(lista.Count == 0);
+        vistos.IsEnabled = nuevos > 0;
+        El<Border>("globoMenu").Ver(nuevos > 0);
+        Texto("cuentaMenu").Text = nuevos > 999 ? "999+" : nuevos.ToString();
+        System.Windows.Automation.AutomationProperties.SetName(El<RadioButton>("irAvisos"), nuevos == 0 ? "Avisos" : "Avisos, " + nuevos + " nuevos");
     }
 
     void PintarRegistro()
     {
         string b = buscar.Text.Trim();
-        Llenar(registro, sucesos.Where(s => b.Length == 0 || (s.Direccion + " " + s.Usuario + " " + s.Que + " " + s.Servicio).IndexOf(b, StringComparison.CurrentCultureIgnoreCase) >= 0)
-            .Take(1000).Select(s => new object[] { s.Cuando.ToString("dd/MM/yyyy HH:mm:ss"), s.Que, s.Direccion, s.Servicio, s.Usuario }));
+        var lista = sucesos.Where(s => b.Length == 0 || (s.Direccion + " " + s.Usuario + " " + s.Que + " " + s.Servicio).IndexOf(b, StringComparison.CurrentCultureIgnoreCase) >= 0).Take(1000).Select(s => De(s, false)).ToList();
+        Llenar(registro, lista);
+        Texto("vacioRegistro").Ver(lista.Count == 0);
     }
 
     // ---------- Acciones ----------
 
     async Task Guardar(bool conBloqueo, string bien)
     {
-        int total = (int)(horas.Value * 60 + minutos.Value);
         if (await Hacer("Guardando…", "Set-ConfiguracionIDS", new Dictionary<string, object> {
-            { "TextoRedes", redes.Text }, { "Bloquear", conBloqueo }, { "MinutosBloqueo", total }, { "Intentos", (int)intentos.Value }, { "MiDireccion", miDireccion.Text.Trim() } }, null))
+            { "TextoRedes", redes.Text }, { "Bloquear", conBloqueo }, { "MinutosBloqueo", horas.Valor * 60 + minutos.Valor }, { "Intentos", intentos.Valor }, { "MiDireccion", miDireccion.Text.Trim() } }, null))
         {
             redesTocadas = ajustesTocados = false;
             await Hacer("Leyendo…", null, null, bien);
@@ -457,101 +398,126 @@ sealed class Panel : Form
     {
         if (ocupado) return false;
         ocupado = true;
-        contenido.Enabled = false;
-        avance.Visible = true;
-        Decir(mientras, Gris);
+        El<Grid>("contenido").IsEnabled = false;
+        El<ProgressBar>("avance").Visibility = Visibility.Visible;
+        Decir(funcion == null ? "" : mientras, "Suave");
         string falla = null;
         try { if (funcion != null) await motor.Correr(funcion, datos); }
         catch (Exception e) { falla = e.Message; }
         // Aunque falle se vuelve a leer: pudo cambiar una parte.
-        try { await LeerEstado(); await LeerDatos(); }
-        catch (Exception e) { if (falla == null) falla = "No se pudo leer el estado: " + e.Message; }
+        string alLeer = null;
+        try { await LeerEstado(); }
+        catch (Exception e) { alLeer = "No se pudo leer el estado: " + e.Message; }
         ocupado = false;
-        contenido.Enabled = true;
-        avance.Visible = false;
-        soltar.Enabled = corriendo && bloqueos.SelectedRows.Count > 0;
-        Decir(falla ?? bien ?? "", falla != null ? Rojo : Verde);
+        El<Grid>("contenido").IsEnabled = true;
+        El<ProgressBar>("avance").Visibility = Visibility.Hidden;
+        falla = falla ?? alLeer;
+        Decir(falla ?? bien ?? "", falla != null ? "Rojo" : "Verde");
+        await LeerDatos();
         return falla == null;
     }
 
-    void Decir(string texto, Color color)
+    void Decir(string texto, string color)
     {
-        aviso.ForeColor = color;
-        aviso.Text = texto;
-        aviso.Height = Math.Max(LogicalAPixeles(44), TextRenderer.MeasureText(texto, aviso.Font, new Size(aviso.Width - 40, 0), TextFormatFlags.WordBreak).Height + 14);
+        conFalla = color == "Rojo";     // una falla se queda a la vista aunque se cambie de página
+        El<Border>("aviso").Ver(texto.Length > 0);
+        El<Border>("aviso").Background = color == "Suave" ? Diseno.Color("Encima") : Diseno.Color(color + "Suave");
+        Texto("avisoIcono").Text = color == "Verde" ? "\uE73E" : color == "Suave" ? "\uE895" : "\uE7BA";
+        Texto("avisoIcono").Foreground = Texto("avisoTexto").Foreground = Diseno.Color(color);
+        Texto("avisoTexto").Text = texto;
     }
 
-    int LogicalAPixeles(int n) { using (var g = CreateGraphics()) return (int)(n * g.DpiX / 96); }
-
-    bool Confirmar(string texto)
+    async Task<bool> Confirmar(string titulo, string texto, string si)
     {
+        Texto("preguntaTitulo").Text = titulo;
+        Texto("preguntaTexto").Text = texto;
+        El<Button>("preguntaSi").Content = si;
+        antesDePreguntar = Keyboard.FocusedElement;
+        El<Grid>("pregunta").Ver(true);
+        El<Button>("preguntaNo").Focus();
+        respuesta = new TaskCompletionSource<bool>();
+        var espera = respuesta.Task;
 #if PRUEBA
-        if (args.Length > 0) { File.AppendAllText(Path.Combine(args[0], "confirmaciones.txt"), texto + "\n----\n"); return true; }
+        if (args.Length > 0) { if (!File.Exists(Path.Combine(args[0], "5-pregunta.png"))) Foto("5-pregunta"); Contestar(true); }
 #endif
-        return MessageBox.Show(this, texto, "Beiton IDS", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK;
+        return await espera;
+    }
+
+    void Contestar(bool si)
+    {
+        var r = respuesta;
+        if (r == null) return;
+        respuesta = null;
+        El<Grid>("pregunta").Ver(false);
+        if (antesDePreguntar != null) antesDePreguntar.Focus();
+        r.TrySetResult(si);
     }
 
 #if PRUEBA
-    protected override bool ShowWithoutActivation { get { return args.Length > 0; } }
-    protected override void OnLoad(EventArgs e)
-    {
-        base.OnLoad(e);
-        if (args.Length > 0) { ShowInTaskbar = false; Location = new Point(-20000, -20000); }
-    }
-
-    void Foto(string nombre)
-    {
-        Refresh();
-        using (var b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(args[0], nombre + ".png")); }
-    }
-    void Comprobar(bool bien, string que) { if (!bien) { Falla = true; File.AppendAllText(Path.Combine(args[0], "fallas.txt"), que + " [" + aviso.Text + "]\n"); } }
+    void Foto(string nombre) { Diseno.Foto(this, Path.Combine(args[0], nombre + ".png")); }
+    void Ir(string pagina) { El<RadioButton>("ir" + pagina).IsChecked = true; UpdateLayout(); }
+    void Comprobar(bool bien, string que) { if (!bien) { Falla = true; File.AppendAllText(Path.Combine(args[0], "fallas.txt"), que + " [" + Texto("avisoTexto").Text + "]\n"); } }
+    List<Renglon> Filas(DataGrid t) { return t.Items.Cast<Renglon>().ToList(); }
     async Task Pulsar(Button b)
     {
-        Comprobar(b.Enabled, b.Text + " no se puede presionar");
-        b.PerformClick();
-        for (int i = 0; i < 400; i++) { await Task.Delay(50); if (!ocupado) { await Task.Delay(50); if (!ocupado) return; } }
-        Comprobar(false, b.Text + " no terminó");
+        UpdateLayout();
+        Comprobar(b.IsEnabled && b.IsVisible, b.Name + " no se puede presionar");
+        b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        for (int i = 0; i < 400; i++) { await Task.Delay(50); if (!ocupado) { await Task.Delay(100); if (!ocupado) return; } }
+        Comprobar(false, b.Name + " no terminó");
     }
 
     async Task Automatico()
     {
         try
         {
-            Ir("Inicio"); Foto("1-inicio");
-            Comprobar(modo.Text == "Bloqueo activo" && cifras[0].Text == "2" && problemas.Text == "Sin problemas.", "inicio: " + modo.Text + " " + cifras[0].Text + " " + problemas.Text);
-            Comprobar(cifras[1].Text == "3" && cifras[2].Text == "2", "cifras: " + cifras[1].Text + " " + cifras[2].Text);
-            Ir("Avisos"); Foto("8-avisos");
-            Comprobar(menu["Avisos"].Text == "Avisos (1)" && avisos.Rows.Count == 1 && textoGlobo == "", "avisos: " + menu["Avisos"].Text + " " + textoGlobo);
+            Foto("1-inicio");
+            Comprobar(Texto("modo").Text == "Bloqueo activo" && Texto("cifra1").Text == "2" && !El<Border>("cajaProblemas").IsVisible, "inicio: " + Texto("modo").Text + " " + Texto("cifra1").Text + " " + Texto("problemas").Text);
+            Comprobar(Texto("cifra2").Text == "3" && Texto("cifra3").Text == "2" && Texto("detalle").Text == "Bloquea durante 1 hora a quien falle 5 veces.", "cifras: " + Texto("cifra2").Text + " " + Texto("cifra3").Text + " " + Texto("detalle").Text);
+
+            Ir("Avisos"); Foto("3-avisos");
+            Comprobar(Texto("cuentaMenu").Text == "1" && El<Border>("globoMenu").IsVisible && Filas(avisos).Count == 1 && Filas(avisos)[0].Nuevo, "avisos: " + Texto("cuentaMenu").Text);
             await Pulsar(vistos);
-            Comprobar(menu["Avisos"].Text == "Avisos" && !vistos.Enabled && avisos.Rows.Count == 1, "avisos vistos: " + menu["Avisos"].Text);
+            Comprobar(!El<Border>("globoMenu").IsVisible && !vistos.IsEnabled && Filas(avisos).Count == 1 && !Filas(avisos)[0].Nuevo, "avisos vistos");
             File.AppendAllText(Path.Combine(motorCarpeta, "logfile.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ".0001|WARN|IPBan|Banning ip address: 9.9.9.9, user name: x, config blacklisted: False, count: 5, extra info: , duration: 01:00:00\n");
             await LeerDatos();
-            Comprobar(menu["Avisos"].Text == "Avisos (1)" && textoGlobo == "Se bloqueó 9.9.9.9.", "aviso nuevo: " + menu["Avisos"].Text + " " + textoGlobo);
-            textoGlobo = ""; await LeerDatos(); Comprobar(textoGlobo == "", "repitió el aviso");
-            Ir("Registro"); Foto("3-registro");
-            buscar.Text = "8.8.4.4"; Comprobar(registro.Rows.Count == 3, "buscar: " + registro.Rows.Count); buscar.Text = "";
+            Comprobar(Texto("cuentaMenu").Text == "1" && El<Border>("globoMenu").IsVisible, "aviso nuevo");
+
+            Ir("Registro"); Foto("4-registro");
+            buscar.Text = "8.8.4.4"; Comprobar(Filas(registro).Count == 3, "buscar: " + Filas(registro).Count);
+            buscar.Text = "nada"; Comprobar(Texto("vacioRegistro").Visibility == Visibility.Visible, "buscar sin resultados"); buscar.Text = "";
+
             Ir("Bloqueos");
-            foreach (DataGridViewRow f in bloqueos.Rows) f.Selected = (string)f.Cells[0].Value == "8.8.4.4";
+            Comprobar(!soltar.IsEnabled, "se puede desbloquear sin marcar");
+            bloqueos.SelectedItem = Filas(bloqueos).First(r => r.Direccion == "8.8.4.4");
+            await LeerDatos(); Comprobar(bloqueos.SelectedItems.Count == 1, "perdió lo marcado al actualizar");
             Foto("2-bloqueos");
             await Pulsar(soltar);
-            Comprobar(bloqueos.Rows.Count == 1 && (string)bloqueos.Rows[0].Cells[0].Value == "2a00:1450::9" && aviso.Text.StartsWith("Desbloqueado"), "desbloquear");
-            Ir("Redes seguras"); Foto("4-redes");
+            Comprobar(Filas(bloqueos).Count == 1 && Filas(bloqueos)[0].Direccion == "2a00:1450::9" && Texto("avisoTexto").Text.StartsWith("Desbloqueado"), "desbloquear");
+
+            Ir("Redes");
             string buenas = redes.Text;
-            redes.Text = "192.168.1.0/24\r\n2001:db8:10:20::/64"; await Pulsar(guardarRedes); Foto("5-redes-error");
-            Comprobar(aviso.Text.Contains("198.51.100.7") && redesTocadas, "dejó quitar la dirección de la sesión");
+            redes.Text = "192.168.1.0/24\r\n2001:db8:10:20::/64"; await Pulsar(guardarRedes); Foto("6-redes");
+            Comprobar(Texto("avisoTexto").Text.Contains("198.51.100.7") && redesTocadas, "dejó quitar la dirección de la sesión");
             redes.Text = buenas + "\r\n2a00:1450::/32  # sucursal"; await Pulsar(guardarRedes);
             Comprobar(!redesTocadas && redes.Text.Contains("sucursal"), "guardar redes");
-            Ir("Ajustes"); intentos.Value = 7; horas.Value = 2; minutos.Value = 30; await Pulsar(guardarAjustes); Foto("6-ajustes");
-            Comprobar(intentos.Value == 7 && horas.Value == 2 && minutos.Value == 30 && bloquear.Checked && !ajustesTocados, "guardar ajustes");
-            horas.Value = 0; minutos.Value = 0; await Pulsar(guardarAjustes); Comprobar(aviso.Text.Contains("de 1 a 43200"), "bloqueo de cero minutos");
-            horas.Value = 2; minutos.Value = 30; observar.Checked = true; await Pulsar(guardarAjustes);
-            Comprobar(observando && modo.Text.StartsWith("Observación") && intentos.Value == 7, "volver a observar");
-            Ir("Inicio"); await Pulsar(emergencia); Foto("7-apagado");
-            Comprobar(!corriendo && cifras[0].Text == "0" && encender.Visible && intentos.Value == 7, "quitar todo");
-            await Pulsar(encender); Comprobar(corriendo && observando && intentos.Value == 7, "encender");
+
+            Ir("Ajustes"); intentos.Valor = 7; horas.Valor = 2; minutos.Valor = 30; await Pulsar(guardarAjustes); Foto("7-ajustes");
+            Comprobar(intentos.Valor == 7 && horas.Valor == 2 && minutos.Valor == 30 && bloquear.IsChecked == true && !ajustesTocados, "guardar ajustes");
+            El<Button>("intentosMas").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Comprobar(intentos.Valor == 8 && ajustesTocados, "botón de más");
+            intentos.Valor = 99; Comprobar(intentos.Valor == 50, "tope de intentos"); intentos.Valor = 7;
+            horas.Valor = 0; minutos.Valor = 0; await Pulsar(guardarAjustes); Comprobar(Texto("avisoTexto").Text.Contains("de 1 a 43200"), "bloqueo de cero minutos");
+            horas.Valor = 2; minutos.Valor = 30; observar.IsChecked = true; await Pulsar(guardarAjustes);
+            Comprobar(observando && Texto("modo").Text == "Observando" && intentos.Valor == 7, "volver a observar");
+            bloquear.IsChecked = true; await Pulsar(guardarAjustes); Comprobar(!observando, "volver a bloquear");
+
+            Ir("Inicio"); await Pulsar(emergencia); Foto("8-apagado");
+            Comprobar(!corriendo && Texto("cifra1").Text == "0" && encender.IsVisible && El<Border>("cajaProblemas").IsVisible && intentos.Valor == 7, "quitar todo");
+            Ir("Bloqueos"); Foto("9-sin-bloqueos");
+            Ir("Inicio"); await Pulsar(encender); Comprobar(corriendo && observando && intentos.Valor == 7, "encender"); Foto("10-observando");
         }
         catch (Exception e) { Comprobar(false, e.ToString()); }
-        redesTocadas = ajustesTocados = false;
+        cerrarSinPreguntar = true;
         Close();
     }
 #endif
