@@ -94,6 +94,18 @@ try {
         $reales = Get-Firmas (Join-Path $paquete 'sistema.ps1'); $falsas = Get-Firmas (Join-Path $PSScriptRoot 'sistema-falso.ps1')
         Assert-Que (($reales -join ';') -eq ($falsas -join ';')) "distintas: $(Compare-Object $reales $falsas | Out-String)"
     }
+    Prueba 'armar.ps1 deja el paquete en Despliegue y rechaza un IPBan que no es el oficial' {
+        $repo = Join-Path $temporal 'repo'
+        [void](New-Item -ItemType Directory -Path $repo, (Join-Path $temporal 'Despliegue'))
+        Copy-Item -LiteralPath $paquete, (Join-Path $raiz 'TERCEROS.md'), (Join-Path $raiz 'armar.ps1') -Destination $repo -Recurse
+        $falso = Join-Path $temporal 'falso.zip'; [IO.File]::WriteAllText($falso, 'no es IPBan')
+        $armar = Join-Path $repo 'armar.ps1'; $salida = Join-Path $temporal 'Despliegue\Beiton-IDS-prueba-1.zip'
+        $ErrorActionPreference = 'Continue'
+        [void](& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $armar -Zip $falso 2>&1)
+        Assert-Que ($LASTEXITCODE -ne 0 -and -not (Test-Path -LiteralPath $salida)) 'aceptó un archivo que no es el oficial'
+        $texto = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $armar 2>&1 | Out-String
+        Assert-Que ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $salida)) "no armó: $texto"
+    }
     Prueba 'nada del paquete descarga ni manda datos' {
         $texto = (Get-ChildItem $paquete -Include *.ps1, *.cmd -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
         Assert-Que ($texto -notmatch 'Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|Start-BitsTransfer|Invoke-Expression|\biex\b|curl') 'hay una descarga'

@@ -1,8 +1,14 @@
 # IPBan 4.1.0: lo que se revisó
 
-Revisado el 23-dic-2026 en el [repo oficial](https://github.com/DigitalRuby/IPBan), en la etiqueta `4.1.0` (commit `38fd281`,
-16-jun-2026), la última estable. La 4.2.0 es preliminar. Es **lectura del código**: no se instaló ni se ejecutó. Lo marcado con
-(servidor) falta comprobarlo en el servidor de prueba.
+Revisado el 23-dic-2026 en el [repo oficial](https://github.com/DigitalRuby/IPBan). La 4.1.0 es la última estable; la 4.2.0 es preliminar.
+Es **lectura del código**: no se ha instalado ni ejecutado. Lo marcado con (servidor) falta comprobarlo en el servidor de prueba.
+
+**La etiqueta `4.1.0` no es el código del programa publicado.** Apunta al commit `38fd281` (28-abr-2026), pero los archivos de la descarga se
+volvieron a subir el 28-sep-2026 y el programa dice venir del commit `55498077364796a84311140ba755679d0ede734a`. Su `ipban.config` es igual
+al de ese commit y distinto al de la etiqueta, así que lo de abajo se revisó contra `5549807`. Si vuelven a subir el archivo, el SHA-256
+cambia y el instalador lo rechaza.
+
+El programa del zip lleva firma digital válida de Digitalruby, LLC.
 
 ## Redes seguras
 
@@ -20,8 +26,8 @@ Hay dos opciones, y este paquete usa la segunda:
   hubo bloqueo. `nucleo.ps1` convierte cada red de `redes-seguras.txt` en una expresión que acepta justo sus direcciones. No cubre
   la escritura especial de las direcciones ISATAP (IPv6 dentro de IPv4), que casi no se usan.
 
-Además, `ProcessInternalIPAddresses=false` hace que IPBan no cuente las direcciones privadas. Ojo: de las IPv6 privadas solo
-reconoce `fc00::/8`, no `fd00::/8`, que es la que se usa. Por eso el instalador exige que las del servidor estén en la lista.
+Además, `ProcessInternalIPAddresses=false` hace que IPBan no cuente las direcciones privadas, de IPv4 ni de IPv6 (`fc00::/7`). Es una segunda
+protección: el instalador exige de todos modos que las del servidor estén en la lista.
 
 IPBan no trae modo de observación. Aquí se logra con `WhitelistRegex=.`: todo es seguro, se registra y no se bloquea.
 
@@ -54,9 +60,9 @@ auditoría:** los bloqueos se quedan hasta que alguien los borre. `desinstalar.p
 | A dónde | Qué manda | De fábrica | En este paquete |
 |---|---|---|---|
 | `api.ipban.com/IPSubmitBanned` | Dirección bloqueada, **nombre de usuario**, servicio, versión de Windows y hora | Encendida | Apagada |
-| `api.ipban.com/myip` | Nada, pero ve la dirección pública del servidor. Solo si el servidor tiene dirección privada; si falla, repite cada 15 s | Encendida | **No hay opción para apagarla** |
+| `api.ipban.com/myip` | Nada, pero ve la dirección pública del servidor. Solo si el servidor tiene dirección privada; si falla, repite cada 15 s | Encendida | **No hay opción para apagarla**: `ExternalIPAddressUrl` está en la configuración, pero el código no la usa |
 | `api.ipthreat.net` | Bloqueos | Apagada (pide llave) | Apagada |
-| `GetUrlUpdate` / `Start` / `Stop` / `Config` | Lo que se configure. `GetUrlUpdate` **ejecuta** lo que baja | Apagadas | Apagadas |
+| `GetUrlUpdate` / `Start` / `Stop` / `Config` | Lo que se configure. `GetUrlUpdate` ejecuta lo que baja si se puso su SHA-256 | Apagadas | Apagadas |
 | `FirewallUriRules` | Baja listas de direcciones | Apagada | Apagada |
 | DNS del servidor | Su propio nombre, cada minuto, y los nombres que vengan en los eventos | Encendida | Encendida |
 
