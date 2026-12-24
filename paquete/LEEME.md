@@ -12,7 +12,7 @@ Requisitos: Windows 10 (1607), 11 o Server 2016 o posterior, de 64 bits, con el 
 
 ## 2. Instalar (no bloquea a nadie)
 
-Doble clic en `Beiton-IDS-Instalar-0.2.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
+Doble clic en `Beiton-IDS-Instalar-0.3.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
 editor es desconocido.
 
 La ventana ya trae la red del equipo y la dirección desde la que estás conectado. Agrega las que falten, marca la casilla y presiona
@@ -40,6 +40,8 @@ Menú Inicio → **Beiton IDS**. Solo se abre en el propio equipo y pide permiso
 
 - **Inicio:** si observa, bloquea o está apagado, los intentos de las últimas 24 horas y lo que haya que atender. Aquí se quitan todos los bloqueos.
 - **Bloqueos:** dirección, servicio, usuario intentado, desde y hasta cuándo. Marca una o varias y presiona **Desbloquear** (tarda hasta medio minuto).
+- **Avisos:** cada bloqueo y desbloqueo, con un contador de los nuevos en el menú. Mientras el panel está abierto, aunque esté minimizado, Windows
+  también avisa de cada bloqueo. Todo se queda en el equipo: no se manda nada por correo ni por internet.
 - **Registro:** lo que ha pasado, con buscador. Muestra a lo más los últimos 1000 renglones; el archivo completo es `C:\Program Files\BeitonIDS\motor\logfile.txt`.
 - **Redes seguras:** las que nunca se bloquean. No se guarda si falta la red del equipo o la dirección desde la que estás conectado.
 - **Ajustes:** observar o bloquear, cuántos intentos y por cuánto tiempo.

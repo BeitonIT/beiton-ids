@@ -1,7 +1,7 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
-$script:VersionIDS = '0.2.0'
+$script:VersionIDS = '0.3.0'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'
 $script:GrupoIPBan = 'IPBan'            # IPBan pone este grupo a todas las reglas que crea
@@ -19,6 +19,7 @@ function Get-Rutas {
         Redes        = Join-Path $script:RutaBase 'redes-seguras.txt'
         Quitar       = Join-Path $script:RutaBase 'Beiton-IDS-Quitar.exe'
         Panel        = Join-Path $script:RutaBase 'Beiton-IDS.exe'
+        Avisos       = Join-Path $script:RutaBase 'avisos-vistos.txt'
         Estado       = Join-Path $script:RutaBase 'estado.json'
         Ejecutable   = Join-Path $motor 'DigitalRuby.IPBan.exe'
         Config       = Join-Path $motor 'ipban.config'
@@ -326,6 +327,7 @@ function Get-PanelIDS {
         Intentos   = $ajustes.Intentos
         Redes      = $(if (Test-Path -LiteralPath $r.Redes) { [IO.File]::ReadAllText($r.Redes) })
         Sesion     = (Get-SisMiSesion).Tipo
+        AvisosVistos = $(if (Test-Path -LiteralPath $r.Avisos) { [IO.File]::ReadAllText($r.Avisos).Trim() })
         Motor      = $r.Motor
         BaseDatos  = $r.BaseDatos
     }
@@ -526,6 +528,13 @@ function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$Minuto
     $r = Get-Rutas
     Write-TextoSeguro $r.Redes $TextoRedes
     Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $(if ($Bloquear) { Get-RegexRedes $lista } else { $script:RegexObservar }) $MinutosBloqueo $Intentos)
+}
+
+function Set-AvisosVistos([DateTime]$Hasta) {
+    # Hasta qué momento ya se vieron los avisos. Vale para todos los que administran el equipo.
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
+    Write-TextoSeguro (Get-Rutas).Avisos $Hasta.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Unblock-Direcciones([string[]]$Direcciones) {

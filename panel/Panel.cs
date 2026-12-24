@@ -115,6 +115,11 @@ sealed class Panel : Form
     readonly Button soltar = Boton("Desbloquear");
     readonly Label sinBloqueos = new Label { AutoSize = true, ForeColor = Gris };
     readonly DataGridView registro = Tabla("Fecha", 165, "Qué pasó", 190, "Dirección", 150, "Servicio", 80, "Usuario", 130);
+    readonly DataGridView avisos = Tabla("Fecha", 165, "Aviso", 190, "Dirección", 190, "Usuario", 160);
+    readonly Label resumenAvisos = new Label { AutoSize = true, ForeColor = Gris };
+    readonly Button vistos = Boton("Marcar como vistos");
+    readonly Font negrita = new Font("Segoe UI", 9.75f, FontStyle.Bold);
+    readonly NotifyIcon globo = new NotifyIcon();
     readonly TextBox buscar = new TextBox { Width = 260, AccessibleName = "Buscar en el registro" };
     readonly TextBox redes = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 10f), Dock = DockStyle.Fill, AccessibleName = "Redes seguras" };
     readonly Button guardarRedes = Boton("Guardar");
@@ -128,6 +133,8 @@ sealed class Panel : Form
     readonly Button guardarAjustes = Boton("Guardar");
 
     List<Suceso> sucesos = new List<Suceso>();
+    DateTime visto = DateTime.MinValue, ultimoAviso = DateTime.MinValue, avisado = DateTime.MaxValue;
+    string textoGlobo = "";
     string motorCarpeta, baseDatos;
     bool observando = true, corriendo, ocupado, cambiandoCampos, redesTocadas, ajustesTocados;
     public bool Falla = false;
@@ -157,11 +164,18 @@ sealed class Panel : Form
 
         Pagina(lado, "Inicio", Inicio());
         Pagina(lado, "Bloqueos", Bloqueos());
+        Pagina(lado, "Avisos", Avisos());
         Pagina(lado, "Registro", Registro());
         Pagina(lado, "Redes seguras", Redes());
         Pagina(lado, "Ajustes", Ajustes());
         Ir("Inicio");
 
+        globo.Icon = Icon;
+        globo.Text = "Beiton IDS";
+        EventHandler abrir = delegate { if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); Ir("Avisos"); };
+        globo.BalloonTipClicked += abrir;
+        globo.Click += abrir;
+        globo.Visible = args.Length == 0;
         reloj.Tick += async delegate { if (!ocupado) await LeerDatos(); };
         Shown += async delegate
         {
@@ -177,7 +191,7 @@ sealed class Panel : Form
             if (ocupado) { Decir("Espera a que termine.", Ambar); e.Cancel = true; }
             else if ((redesTocadas || ajustesTocados) && !Confirmar("Hay cambios sin guardar. ¿Cerrar de todos modos?")) e.Cancel = true;
         };
-        FormClosed += delegate { reloj.Stop(); };
+        FormClosed += delegate { reloj.Stop(); globo.Dispose(); };
     }
 
     // ---------- Páginas ----------
@@ -285,6 +299,12 @@ sealed class Panel : Form
         return Hoja("Bloqueos", 1, sinBloqueos, bloqueos, Fila(soltar));
     }
 
+    Control Avisos()
+    {
+        vistos.Click += async delegate { await Hacer("Guardando…", "Set-AvisosVistos", new Dictionary<string, object> { { "Hasta", ultimoAviso } }, "Avisos vistos."); };
+        return Hoja("Avisos", 1, resumenAvisos, avisos, Fila(vistos));
+    }
+
     Control Registro()
     {
         buscar.TextChanged += delegate { PintarRegistro(); };
@@ -338,6 +358,8 @@ sealed class Panel : Form
         problemas.Text = lista.Count == 0 ? "Sin problemas." : string.Join("\n", lista);
         problemas.ForeColor = lista.Count == 0 ? Verde : Rojo;
         encender.Visible = !corriendo;
+        DateTime fecha;
+        visto = DateTime.TryParseExact(Dato(e, "AvisosVistos"), "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out fecha) ? fecha : DateTime.MinValue;
         cambiandoCampos = true;
         try
         {
@@ -373,6 +395,7 @@ sealed class Panel : Form
             cifras[1].Text = hoy.Count.ToString("N0") + (sucesos.Count >= 20000 ? "+" : "");
             cifras[2].Text = hoy.Select(s => s.Direccion).Distinct().Count().ToString("N0");
             PintarRegistro();
+            PintarAvisos();
         }
         catch (Exception e) { Decir("No se pudo leer lo que anota IPBan: " + e.Message, Rojo); }
     }
@@ -386,6 +409,28 @@ sealed class Panel : Form
         t.ClearSelection();
         if (arriba > 0 && arriba < t.Rows.Count) t.FirstDisplayedScrollingRowIndex = arriba;
         t.ResumeLayout();
+    }
+
+    void PintarAvisos()
+    {
+        // Lo más nuevo va primero.
+        var lista = sucesos.Where(s => s.Que == "Bloqueo" || s.Que.StartsWith("Desbloqueo")).ToList();
+        ultimoAviso = lista.Count == 0 ? visto : lista.Max(s => s.Cuando);
+        int nuevos = lista.Count(s => s.Cuando > visto);
+        Llenar(avisos, lista.Take(1000).Select(s => new object[] { s.Cuando.ToString("dd/MM/yyyy HH:mm:ss"), s.Que, s.Direccion, s.Usuario }));
+        for (int i = 0; i < avisos.Rows.Count; i++) if (lista[i].Cuando > visto) avisos.Rows[i].DefaultCellStyle.Font = negrita;
+        resumenAvisos.Text = lista.Count == 0 ? "Aquí sale cada bloqueo y desbloqueo. Todavía no hay ninguno." : nuevos == 0 ? "No hay avisos nuevos." : nuevos == 1 ? "1 aviso nuevo, en negritas." : nuevos + " avisos nuevos, en negritas.";
+        vistos.Enabled = nuevos > 0;
+        menu["Avisos"].Text = nuevos == 0 ? "Avisos" : "Avisos (" + (nuevos > 999 ? "999+" : nuevos.ToString()) + ")";
+
+        // Al abrir no se avisa de lo anterior: para eso está el contador. Después, un solo aviso por vuelta.
+        var recientes = lista.Where(s => s.Que == "Bloqueo" && s.Cuando > avisado).ToList();
+        if (recientes.Count > 0)
+        {
+            textoGlobo = recientes.Count == 1 ? "Se bloqueó " + recientes[0].Direccion + "." : "Se bloquearon " + recientes.Count + " direcciones.";
+            if (globo.Visible) globo.ShowBalloonTip(10000, "Beiton IDS", textoGlobo, ToolTipIcon.Warning);
+        }
+        avisado = ultimoAviso;
     }
 
     void PintarRegistro()
@@ -475,6 +520,14 @@ sealed class Panel : Form
             Ir("Inicio"); Foto("1-inicio");
             Comprobar(modo.Text == "Bloqueo activo" && cifras[0].Text == "2" && problemas.Text == "Sin problemas.", "inicio: " + modo.Text + " " + cifras[0].Text + " " + problemas.Text);
             Comprobar(cifras[1].Text == "3" && cifras[2].Text == "2", "cifras: " + cifras[1].Text + " " + cifras[2].Text);
+            Ir("Avisos"); Foto("8-avisos");
+            Comprobar(menu["Avisos"].Text == "Avisos (1)" && avisos.Rows.Count == 1 && textoGlobo == "", "avisos: " + menu["Avisos"].Text + " " + textoGlobo);
+            await Pulsar(vistos);
+            Comprobar(menu["Avisos"].Text == "Avisos" && !vistos.Enabled && avisos.Rows.Count == 1, "avisos vistos: " + menu["Avisos"].Text);
+            File.AppendAllText(Path.Combine(motorCarpeta, "logfile.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ".0001|WARN|IPBan|Banning ip address: 9.9.9.9, user name: x, config blacklisted: False, count: 5, extra info: , duration: 01:00:00\n");
+            await LeerDatos();
+            Comprobar(menu["Avisos"].Text == "Avisos (1)" && textoGlobo == "Se bloqueó 9.9.9.9.", "aviso nuevo: " + menu["Avisos"].Text + " " + textoGlobo);
+            textoGlobo = ""; await LeerDatos(); Comprobar(textoGlobo == "", "repitió el aviso");
             Ir("Registro"); Foto("3-registro");
             buscar.Text = "8.8.4.4"; Comprobar(registro.Rows.Count == 3, "buscar: " + registro.Rows.Count); buscar.Text = "";
             Ir("Bloqueos");

@@ -450,11 +450,12 @@ try {
         $a = Get-AjustesActuales; Assert-Que ($a.Observando -and $a.Minutos -eq 1500 -and $a.Intentos -eq 7) "$a"
     }
     Prueba 'actualizar no toca servicio, bloqueos, ajustes ni redes, y pide cerrar el panel' {
-        Install-Prueba; Set-ConfiguracionIDS "$listaBuena`n203.0.113.0/24" $true 90 6 ''; Send-Intentos '8.8.4.4' 6; Invoke-CicloFalso
+        Install-Prueba; Set-AvisosVistos '2026-01-02 03:04:05'; Set-ConfiguracionIDS "$listaBuena`n203.0.113.0/24" $true 90 6 ''; Send-Intentos '8.8.4.4' 6; Invoke-CicloFalso
         $r = Get-Rutas; $antes = [IO.File]::ReadAllText($r.Redes) + [IO.File]::ReadAllText($r.Ajustes); $copia = Join-Path $temporal 'paquete'
         $abierto = [IO.File]::Open($r.Panel, 'Open', 'Read', 'Read'); try { Assert-Falla { Update-IDS $copia } 'Ciérralo'; Assert-Falla { Uninstall-IDS } 'Ciérralo' } finally { $abierto.Dispose() }
         $script:F.Llamadas.Clear(); Update-IDS $copia
         Assert-Que (-not ($script:F.Llamadas -match 'Servicio|Regla$|Auditoria')) "$($script:F.Llamadas)"
+        Assert-Que ((Get-PanelIDS).AvisosVistos -eq '2026-01-02 03:04:05') 'perdió los avisos vistos'
         Assert-Que (([IO.File]::ReadAllText($r.Redes) + [IO.File]::ReadAllText($r.Ajustes)) -ceq $antes -and (Get-Bloqueadas).Count -eq 1) 'cambió la configuración'
         [IO.File]::WriteAllText((Join-Path $copia 'ipban.json'), '{"version":"9.9"}'); Assert-Falla { Update-IDS $copia } 'cambiar de versión'
     }
