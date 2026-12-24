@@ -1,0 +1,22 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="{StaticResource Tarjeta}" Width="580">
+  <StackPanel>
+    <ProgressBar x:Name="avance" Height="3" IsIndeterminate="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Acento}" Visibility="Hidden"/>
+    <StackPanel Margin="32,25,32,28">
+      <DockPanel>
+        <Viewbox Width="48" Height="48" Margin="0,0,18,0"><Grid Width="100" Height="100"><Path Data="{StaticResource Escudo}" Fill="{StaticResource Acento}"/><Path Data="{StaticResource Palomita}" Stroke="White" StrokeThickness="10" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Grid></Viewbox>
+        <TextBlock x:Name="titulo" Style="{StaticResource Titulo}" FontSize="24" VerticalAlignment="Center"/>
+      </DockPanel>
+      <TextBlock x:Name="explica" Style="{StaticResource Nota}" Margin="0,16,0,0"/>
+      <StackPanel x:Name="opciones" Visibility="Collapsed">
+        <TextBlock Style="{StaticResource Subtitulo}" Text="Redes seguras" Margin="0,20,0,3"/>
+        <TextBlock Style="{StaticResource Nota}" Text="Nunca se bloquean. Ya está la red de este equipo; agrega, una por renglón, las direcciones de internet desde donde se administra (oficina, casa)."/>
+        <TextBox x:Name="redes" Style="{StaticResource Lista}" Height="118" Margin="0,10,0,0" AutomationProperties.Name="Redes seguras"/>
+        <StackPanel x:Name="pideDireccion" Visibility="Collapsed" Margin="0,16,0,0"><TextBlock Text="No se pudo saber desde qué dirección estás conectado. Escríbela aquí:" TextWrapping="Wrap"/><TextBox x:Name="direccion" Width="260" HorizontalAlignment="Left" Margin="0,8,0,0" AutomationProperties.Name="Tu dirección"/></StackPanel>
+        <CheckBox x:Name="entrada" Style="{StaticResource Casilla}" Margin="0,18,0,0"><TextBlock TextWrapping="Wrap" Text="Puedo entrar a este equipo aunque falle la red, con su teclado y pantalla o por consola."/></CheckBox>
+      </StackPanel>
+      <Border x:Name="caja" CornerRadius="10" Padding="16,12" Margin="0,20,0,0" Visibility="Collapsed"><DockPanel><TextBlock x:Name="icono" Style="{StaticResource Icono}" VerticalAlignment="Top" Margin="0,2,12,0"/>
+        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="mensaje" TextWrapping="Wrap" LineHeight="20" AutomationProperties.LiveSetting="Polite"/></ScrollViewer></DockPanel></Border>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0"><Button x:Name="cerrar" Style="{StaticResource Secundario}" Content="Cancelar" IsCancel="True"/><Button x:Name="hacer" Style="{StaticResource Principal}" Margin="10,0,0,0"/></StackPanel>
+    </StackPanel>
+  </StackPanel>
+</Grid>
