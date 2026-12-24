@@ -3,25 +3,23 @@
 Detecta intentos fallidos de entrar por Escritorio remoto y bloquea la dirección en el firewall de Windows. El motor es
 [IPBan](https://github.com/DigitalRuby/IPBan) 4.1.0, sin cambios. Es una prueba para **un solo servidor**.
 
-Todo se corre en PowerShell **como administrador**. Requisitos: Windows Server 2016 o Windows 10 (1607) o posterior, 64 bits,
-con el firewall de Windows encendido.
+Requisitos: Windows 10 (1607), 11 o Server 2016 o posterior, de 64 bits, con el firewall de Windows encendido.
 
 ## 1. Antes de instalar
 
-1. Comprueba que puedes entrar al servidor **sin red**: consola de la máquina virtual o acceso físico. Entra una vez por ahí.
-2. Pon en esta carpeta `IPBan-Windows-x64_4_1_0.zip`, bajado de la página oficial. El origen, el tamaño y el SHA-256 que debe
-   tener están en `ipban.json`; el instalador los comprueba y no baja nada.
-3. Escribe en `redes-seguras.txt` la red local del servidor y las direcciones desde donde se administra.
+1. Comprueba que puedes entrar al equipo **sin red**: su teclado y pantalla, o la consola de la máquina virtual. Entra una vez por ahí.
+2. Ten a la mano las direcciones de internet desde donde se administra (oficina, casa).
 
 ## 2. Instalar (no bloquea a nadie)
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\instalar.ps1 -TengoOtraEntrada
-```
+Doble clic en `Beiton-IDS-Instalar-0.1.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
+editor es desconocido.
 
-Queda en **observación**: registra los intentos fallidos y no bloquea. No se instala si falta tu dirección o la red del
-servidor en la lista, si ya hay otro IPBan o si el archivo no es el original. Si algo falla, intenta dejar el servidor como
-estaba y dice si algo no se pudo quitar.
+La ventana ya trae la red del equipo y la dirección desde la que estás conectado. Agrega las que falten, marca la casilla y presiona
+**Instalar**. No descarga nada: IPBan va dentro y se comprueba que sea el original.
+
+Queda en **observación**: registra los intentos fallidos y no bloquea. No se instala si falta tu dirección o la red del equipo en la lista,
+si ya hay otro IPBan o si el firewall está apagado. Si algo falla, intenta dejar el equipo como estaba y dice si algo no se pudo quitar.
 
 Lo que cambia en el servidor:
 
@@ -30,9 +28,12 @@ Lo que cambia en el servidor:
 | Carpeta | `C:\Program Files\BeitonIDS`, solo para SYSTEM y administradores |
 | Servicio | `BeitonIDS`, como SYSTEM: necesita leer el registro de Seguridad y cambiar el firewall |
 | Auditoría de Windows | Se registran los inicios de sesión fallidos. Se anota cómo estaba |
+| Aplicaciones de Windows | «Beiton IDS», para quitarlo |
 | Reglas del firewall | Solo con el nombre `BeitonIDS_…`, y solo cuando hay bloqueos |
 
 ## 3. Revisar
+
+Lo que sigue se corre en PowerShell **como administrador**.
 
 ```powershell
 cd "C:\Program Files\BeitonIDS\herramientas"
@@ -72,11 +73,13 @@ Entra por la consola. No hace falta red.
 
 ## 6. Quitar todo
 
+En las Aplicaciones de Windows, **Beiton IDS** → Desinstalar. Si no abre, en PowerShell como administrador:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File "C:\Program Files\BeitonIDS\herramientas\desinstalar.ps1"
 ```
 
-Quita el servicio, sus reglas y la carpeta, y regresa la auditoría como estaba. No toca las reglas del cliente. Si algo no se
+Quita el servicio, sus reglas y la carpeta (el programa que quita se borra al reiniciar), y regresa la auditoría como estaba. No toca las reglas del cliente. Si algo no se
 pudo quitar, lo dice y se puede repetir.
 
 ## 7. Qué probar en el servidor
@@ -86,6 +89,7 @@ local no sirve: IPBan no cuenta las direcciones privadas.
 
 | # | Prueba | Debe pasar | Resultado |
 |---|---|---|---|
+| 0 | Instalar con doble clic, revisar Aplicaciones y ver si el antivirus lo detiene | Se instala; aparece «Beiton IDS» | |
 | 1 | En observación, 6 intentos fallidos desde fuera | Salen en `logfile.txt` con la dirección correcta; 0 bloqueadas | |
 | 2 | `activar.ps1 -Confirmo -MinutosBloqueo 5` y 5 intentos desde fuera | Se bloquea en unos 15 s | |
 | 3 | Esperar 5 minutos | Se suelta sola | |
@@ -95,4 +99,4 @@ local no sirve: IPBan no cuenta las direcciones privadas.
 | 7 | Quitar los bloqueos desde la consola, con la red desconectada | Queda en 0 y no vuelve al reiniciar | |
 | 8 | Conexiones hacia afuera, varias veces: `Get-NetTCPConnection -OwningProcess (Get-CimInstance Win32_Service -Filter "Name='BeitonIDS'").ProcessId` | Solo la consulta a `api.ipban.com` | |
 | 9 | Memoria, CPU y tamaño del registro después de un día (`revisar.ps1`) | Se anota | |
-| 10 | Desinstalar | `Get-NetFirewallRule -DisplayName BeitonIDS_*` no encuentra nada | |
+| 10 | Desinstalar desde Aplicaciones | `Get-NetFirewallRule -DisplayName BeitonIDS_*` no encuentra nada | |

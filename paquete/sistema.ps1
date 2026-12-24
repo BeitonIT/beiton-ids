@@ -79,10 +79,12 @@ function Stop-SisServicio([string]$Nombre, [int]$Segundos) {
 
 function Remove-SisServicio([string]$Nombre) { [void](Invoke-SisPrograma 'sc.exe' @('delete', $Nombre)) }
 
-function Get-SisDireccionesPropias {
+function Get-SisDireccionesPropias { Get-SisRedesPropias | ForEach-Object { $_.Direccion } }
+
+function Get-SisRedesPropias {
     Get-NetIPAddress -AddressState Preferred -ErrorAction Stop |
         Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -ne '::1' -and $_.IPAddress -notlike 'fe80:*' -and $_.IPAddress -notlike '169.254.*' } |
-        ForEach-Object { $_.IPAddress }
+        ForEach-Object { [pscustomobject]@{ Direccion = ($_.IPAddress -split '%')[0]; Prefijo = [int]$_.PrefixLength } }
 }
 
 function Get-SisMiSesion {
@@ -97,7 +99,11 @@ function Get-SisMiSesion {
     } catch { $direccion = $null }
     $ip = $null
     if ($direccion -and [Net.IPAddress]::TryParse(($direccion -split '%')[0], [ref]$ip)) { return [pscustomobject]@{ Tipo = 'Remota'; Direccion = $direccion } }
-    if ($env:SESSIONNAME -eq 'Console') { return [pscustomobject]@{ Tipo = 'Local'; Direccion = $null } }
+    # La variable SESSIONNAME no siempre llega a un programa abierto como administrador; esto sí.
+    if (-not ('BeitonIDS.Sesion' -as [type])) {
+        Add-Type -Namespace BeitonIDS -Name Sesion -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();'
+    }
+    if ($numero -eq [BeitonIDS.Sesion]::WTSGetActiveConsoleSessionId()) { return [pscustomobject]@{ Tipo = 'Local'; Direccion = $null } }
     [pscustomobject]@{ Tipo = 'Desconocida'; Direccion = $null }
 }
 
@@ -112,6 +118,20 @@ function Get-SisAuditoria([string]$Guid) {
 function Set-SisAuditoria([string]$Guid, [int]$Valor) {
     $si = @{ $true = 'enable'; $false = 'disable' }
     [void](Invoke-SisPrograma 'auditpol.exe' @('/set', "/subcategory:$Guid", "/success:$($si[[bool]($Valor -band 1)])", "/failure:$($si[[bool]($Valor -band 2)])"))
+}
+
+function Set-SisPrograma([string]$Nombre, [string]$Version, [string]$Desinstalador) {
+    # Lo que Windows muestra en «Aplicaciones».
+    $clave = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$Nombre"
+    [void](New-Item -Path $clave -Force -ErrorAction Stop)
+    $textos = @{ DisplayName = 'Beiton IDS'; DisplayVersion = $Version; Publisher = 'Beiton'; UninstallString = "`"$Desinstalador`""; DisplayIcon = $Desinstalador; InstallLocation = (Split-Path $Desinstalador) }
+    foreach ($k in $textos.Keys) { [void](New-ItemProperty -Path $clave -Name $k -Value $textos[$k] -PropertyType String -ErrorAction Stop) }
+    foreach ($k in 'NoModify', 'NoRepair') { [void](New-ItemProperty -Path $clave -Name $k -Value 1 -PropertyType DWord -ErrorAction Stop) }
+}
+
+function Remove-SisPrograma([string]$Nombre) {
+    $clave = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$Nombre"
+    if (Test-Path -LiteralPath $clave) { Remove-Item -LiteralPath $clave -Recurse -Force -ErrorAction Stop }
 }
 
 function Protect-SisCarpeta([string]$Ruta) {

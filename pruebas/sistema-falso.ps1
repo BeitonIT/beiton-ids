@@ -4,7 +4,7 @@ function New-Falso {
         Admin = $true; Compilacion = 20348; Es64 = $true
         Perfiles = @('Domain', 'Private', 'Public' | ForEach-Object { [pscustomobject]@{ Nombre = $_; Activo = $true; PermiteReglasLocales = $true } })
         Reglas = New-Object Collections.ArrayList; SiguienteId = 1
-        Servicios = @{}; Auditoria = 1; CarpetasProtegidas = @()
+        Servicios = @{}; Programas = @{}; Auditoria = 1; CarpetasProtegidas = @()
         Propias = @('192.168.1.10', '2001:db8:10:20::5')
         Sesion = [pscustomobject]@{ Tipo = 'Remota'; Direccion = '198.51.100.7' }
         Falla = @{}; Llamadas = New-Object Collections.ArrayList
@@ -44,6 +44,9 @@ function Start-SisServicio([string]$Nombre, [int]$Segundos) {
 function Stop-SisServicio([string]$Nombre, [int]$Segundos) { Invoke-Falso 'Stop-SisServicio'; $script:F.Servicios[$Nombre].Estado = 'Stopped' }
 function Remove-SisServicio([string]$Nombre) { Invoke-Falso 'Remove-SisServicio'; $script:F.Servicios.Remove($Nombre) }
 function Get-SisDireccionesPropias { $script:F.Propias }
+function Get-SisRedesPropias { $script:F.Propias | ForEach-Object { [pscustomobject]@{ Direccion = $_; Prefijo = $(if ($_ -match ':') { 128 } else { 24 }) } } }
+function Set-SisPrograma([string]$Nombre, [string]$Version, [string]$Desinstalador) { Invoke-Falso 'Set-SisPrograma'; $script:F.Programas[$Nombre] = $Desinstalador }
+function Remove-SisPrograma([string]$Nombre) { Invoke-Falso 'Remove-SisPrograma'; $script:F.Programas.Remove($Nombre) }
 function Get-SisMiSesion { $script:F.Sesion }
 function Get-SisAuditoria([string]$Guid) { Invoke-Falso 'Get-SisAuditoria'; $script:F.Auditoria }
 function Set-SisAuditoria([string]$Guid, [int]$Valor) { Invoke-Falso 'Set-SisAuditoria'; $script:F.Auditoria = $Valor }

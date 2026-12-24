@@ -1,6 +1,7 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
+$script:VersionIDS = '0.1.0'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'
 $script:GrupoIPBan = 'IPBan'            # IPBan pone este grupo a todas las reglas que crea
@@ -16,6 +17,7 @@ function Get-Rutas {
         Motor        = $motor
         Herramientas = Join-Path $script:RutaBase 'herramientas'
         Redes        = Join-Path $script:RutaBase 'redes-seguras.txt'
+        Quitar       = Join-Path $script:RutaBase 'Beiton-IDS-Quitar.exe'
         Estado       = Join-Path $script:RutaBase 'estado.json'
         Ejecutable   = Join-Path $motor 'DigitalRuby.IPBan.exe'
         Config       = Join-Path $motor 'ipban.config'
@@ -48,6 +50,15 @@ function Wait-Condicion([scriptblock]$Condicion, [int]$Segundos = $script:Espera
 
 # ---------- Redes seguras ----------
 
+function Get-InicioRed([Net.IPAddress]$Ip, [int]$Prefijo) {
+    $inicio = $Ip.GetAddressBytes()
+    for ($bit = $Prefijo; $bit -lt 8 * $inicio.Length; $bit++) {
+        $i = [Math]::Floor($bit / 8)
+        $inicio[$i] = [byte]($inicio[$i] -band (255 -bxor (128 -shr ($bit % 8))))
+    }
+    New-Object Net.IPAddress(, $inicio)
+}
+
 function ConvertTo-RedSegura([string]$Texto) {
     $partes = $Texto.Trim().Split('/')
     if ($partes.Count -gt 2) { throw "'$Texto' no es una dirección ni una red." }
@@ -69,18 +80,12 @@ function ConvertTo-RedSegura([string]$Texto) {
     }
     if ($prefijo -lt $minimo) { throw "'$Texto' es demasiado amplia: dejaría fuera de la vigilancia a media internet. El mínimo es /$minimo." }
 
-    $bytes = $ip.GetAddressBytes()
-    $inicio = [byte[]]$bytes.Clone()
-    for ($bit = $prefijo; $bit -lt $total; $bit++) {
-        $i = [Math]::Floor($bit / 8)
-        $inicio[$i] = [byte]($inicio[$i] -band (255 -bxor (128 -shr ($bit % 8))))
-    }
-    $red = New-Object Net.IPAddress(, $inicio)
-    if (-not $red.Equals($ip)) { throw "'$Texto' no es el inicio de la red. ¿Quisiste decir $red/$prefijo?" }
+    $red = Get-InicioRed $ip $prefijo
+    if (-not $red.Equals($ip)) { throw "'$Texto' no es el inicio de la red. ¿Quisiste decir $red/${prefijo}?" }
     if ([Net.IPAddress]::IsLoopback($ip) -or $ip.Equals([Net.IPAddress]::Any) -or $ip.Equals([Net.IPAddress]::IPv6Any)) {
         throw "'$Texto' no hace falta: el propio equipo nunca se bloquea."
     }
-    [pscustomobject]@{ Texto = "$red/$prefijo"; Bytes = $inicio; Prefijo = $prefijo; EsV4 = $esV4 }
+    [pscustomobject]@{ Texto = "$red/$prefijo"; Bytes = $red.GetAddressBytes(); Prefijo = $prefijo; EsV4 = $esV4 }
 }
 
 function Read-RedesSeguras([string]$Ruta) {
@@ -196,6 +201,24 @@ function ConvertTo-RegexRed($Red) {
 }
 
 function Get-RegexRedes($Redes) { '^(?:' + ((@($Redes) | ForEach-Object { ConvertTo-RegexRed $_ }) -join '|') + ')$' }
+
+function Get-RedesPropuestas {
+    # Punto de partida para la lista. Una dirección pública IPv4 entra sola: su red es del proveedor y trae a extraños.
+    $textos = @()
+    foreach ($propia in Get-SisRedesPropias) {
+        $ip = [Net.IPAddress]::Parse($propia.Direccion)
+        if ($ip.AddressFamily -eq 'InterNetworkV6') { $prefijo = 64 }
+        elseif ($propia.Direccion -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)') { $prefijo = [Math]::Max(8, $propia.Prefijo) }
+        else { $prefijo = 32 }
+        $textos += "$(Get-InicioRed $ip $prefijo)/$prefijo"
+    }
+    $textos = @($textos | Select-Object -Unique)
+    $textos | ForEach-Object { "$_   # red de este equipo" }
+    $sesion = Get-SisMiSesion
+    if ($sesion.Tipo -eq 'Remota' -and -not (Test-EnRedes $sesion.Direccion @($textos | ForEach-Object { ConvertTo-RedSegura $_ }))) {
+        "$(($sesion.Direccion -split '%')[0])   # desde donde estás conectado"
+    }
+}
 
 function Assert-RedesCubren($Redes, [string]$MiDireccion) {
     # La lista tiene que traer la red del servidor y la dirección desde la que se está trabajando ahora.
@@ -337,7 +360,7 @@ function Assert-PuedeInstalar {
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     $equipo = Get-SisEquipo
     if (-not $equipo.Es64 -or $equipo.Compilacion -lt 14393) { throw 'Hace falta Windows Server 2016 o Windows 10 (versión 1607) o posterior, de 64 bits.' }
-    if (Test-Path -LiteralPath $script:RutaBase) { throw "Ya existe $script:RutaBase. Corre desinstalar.ps1 antes de volver a instalar." }
+    if (Test-Path -LiteralPath $script:RutaBase) { throw "Beiton IDS ya está en $script:RutaBase. Para instalarlo otra vez, quítalo primero desde las Aplicaciones de Windows." }
     foreach ($nombre in $script:Nombre, 'IPBAN') { if (Get-SisServicio $nombre) { throw "Ya existe el servicio $nombre. No se instala encima." } }
     # Al arrancar, IPBan cambia de nombre las reglas viejas "IPBan_*": si hay, son de otra instalación y no se tocan.
     $otras = @(Get-SisReglas | Where-Object { $_.Nombre -like 'IPBan_*' -or $_.Nombre -like "$script:Prefijo*" })
@@ -377,6 +400,12 @@ function Install-IDS {
         Copy-Item -LiteralPath $Redes -Destination $r.Redes
         Get-ChildItem -LiteralPath $Paquete -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.json', '.md' } |
             Copy-Item -Destination $r.Herramientas
+        $quitar = Join-Path $Paquete (Split-Path $r.Quitar -Leaf)
+        if (Test-Path -LiteralPath $quitar) {
+            # Desde aquí ya se puede quitar en «Aplicaciones», aunque lo que sigue se interrumpa.
+            Copy-Item -LiteralPath $quitar -Destination $r.Quitar
+            Set-SisPrograma $script:Nombre $script:VersionIDS $r.Quitar
+        }
 
         Expand-Archive -LiteralPath $Zip -DestinationPath $r.Motor
         foreach ($archivo in $r.Ejecutable, $r.Config) { if (-not (Test-Path -LiteralPath $archivo)) { throw "El archivo de IPBan no trae $(Split-Path $archivo -Leaf)." } }
@@ -479,8 +508,9 @@ function Uninstall-IDS {
 
     if (Test-Path -LiteralPath $r.Base) {
         if (-not $carpetaPropia) { [void]$fallas.Add("$($r.Base) no la creó este paquete; no se borró.") }
-        elseif ($fallas.Count) { [void]$fallas.Add("Se conservó $($r.Base) para poder repetir desinstalar.ps1.") }
+        elseif ($fallas.Count) { [void]$fallas.Add("Se conservó $($r.Base) para poder quitarlo otra vez.") }
         else { Invoke-Paso 'Borrar la carpeta' { Remove-Item -LiteralPath $r.Base -Recurse -Force } $fallas }
     }
+    if (-not $fallas.Count) { Invoke-Paso 'Quitar de Aplicaciones' { Remove-SisPrograma $script:Nombre } $fallas }
     if ($fallas.Count) { throw ("No se quitó todo:`n  " + ($fallas -join "`n  ")) }
 }

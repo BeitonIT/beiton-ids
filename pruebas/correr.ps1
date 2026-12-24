@@ -1,14 +1,14 @@
 ﻿# Corre todas las pruebas con un Windows falso:  powershell -NoProfile -ExecutionPolicy Bypass -File pruebas\correr.ps1
 # No instala nada, no pide permisos y no lee ni cambia el firewall, los servicios ni la auditoría del equipo.
 # Sin -Parte corre las partes a la vez, cada una en su proceso y con su carpeta temporal.
-param([ValidateSet('', 'redes', 'instalar', 'bloquear', 'quitar')][string]$Parte = '')
+param([ValidateSet('', 'redes', 'instalar', 'bloquear', 'quitar', 'ventana', 'ventana-fallas')][string]$Parte = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 if (-not $Parte) {
     $procesos = @()
     $malas = 0
     try {
-        foreach ($p in 'redes', 'instalar', 'bloquear', 'quitar') {
+        foreach ($p in 'redes', 'instalar', 'bloquear', 'quitar', 'ventana', 'ventana-fallas') {
             $inicio = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Parte $p"
             $inicio.UseShellExecute = $false; $inicio.CreateNoWindow = $true; $inicio.RedirectStandardOutput = $true
             $inicio.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
@@ -67,6 +67,7 @@ function New-Escenario([string]$Lista = $listaBuena) {
     [IO.File]::WriteAllText((Join-Path $copia 'ipban.json'), ($fijo | ConvertTo-Json))
     $redes = Join-Path $temporal 'redes.txt'
     [IO.File]::WriteAllText($redes, $Lista)
+    [IO.File]::WriteAllText((Join-Path $copia 'Beiton-IDS-Quitar.exe'), 'no es un programa')
     @{ Paquete = $copia; Zip = $zip; Redes = $redes; TengoOtraEntrada = $true }
 }
 function Install-Prueba { $e = New-Escenario; Install-IDS @e }
@@ -77,7 +78,7 @@ try {
     if ($Parte -eq 'redes') {
     Write-Host 'Archivos'
     Prueba 'todos los scripts se entienden y llevan BOM (acentos en PowerShell 5.1)' {
-        foreach ($a in Get-ChildItem $paquete, $PSScriptRoot -Filter *.ps1) {
+        foreach ($a in Get-ChildItem $paquete, $PSScriptRoot, (Join-Path $raiz 'instalador'), $raiz -Filter *.ps1) {
             $errores = $null
             [void][Management.Automation.Language.Parser]::ParseFile($a.FullName, [ref]$null, [ref]$errores)
             Assert-Que (-not $errores) "$($a.Name): $($errores | Select-Object -First 1)"
@@ -94,20 +95,8 @@ try {
         $reales = Get-Firmas (Join-Path $paquete 'sistema.ps1'); $falsas = Get-Firmas (Join-Path $PSScriptRoot 'sistema-falso.ps1')
         Assert-Que (($reales -join ';') -eq ($falsas -join ';')) "distintas: $(Compare-Object $reales $falsas | Out-String)"
     }
-    Prueba 'armar.ps1 deja el paquete en Despliegue y rechaza un IPBan que no es el oficial' {
-        $repo = Join-Path $temporal 'repo'
-        [void](New-Item -ItemType Directory -Path $repo, (Join-Path $temporal 'Despliegue'))
-        Copy-Item -LiteralPath $paquete, (Join-Path $raiz 'TERCEROS.md'), (Join-Path $raiz 'armar.ps1') -Destination $repo -Recurse
-        $falso = Join-Path $temporal 'falso.zip'; [IO.File]::WriteAllText($falso, 'no es IPBan')
-        $armar = Join-Path $repo 'armar.ps1'; $salida = Join-Path $temporal 'Despliegue\Beiton-IDS-prueba-1.zip'
-        $ErrorActionPreference = 'Continue'
-        [void](& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $armar -Zip $falso 2>&1)
-        Assert-Que ($LASTEXITCODE -ne 0 -and -not (Test-Path -LiteralPath $salida)) 'aceptó un archivo que no es el oficial'
-        $texto = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $armar 2>&1 | Out-String
-        Assert-Que ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $salida)) "no armó: $texto"
-    }
     Prueba 'nada del paquete descarga ni manda datos' {
-        $texto = (Get-ChildItem $paquete -Include *.ps1, *.cmd -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+        $texto = (Get-ChildItem $paquete, (Join-Path $raiz 'instalador') -Include *.ps1, *.cmd, *.cs -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
         Assert-Que ($texto -notmatch 'Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|Start-BitsTransfer|Invoke-Expression|\biex\b|curl') 'hay una descarga'
     }
     }
@@ -123,6 +112,13 @@ try {
         }
     }
     Prueba 'la lista de ejemplo del paquete no deja instalar' { Assert-Falla { Read-RedesSeguras (Join-Path $paquete 'redes-seguras.txt') } 'vacía' }
+    Prueba 'propone la red del equipo y tu dirección, y con eso basta para instalar' {
+        $script:F.Propias = '192.168.1.10', '10.20.30.40', '45.10.0.9', '2001:db8:10:20::5', '2001:db8:10:20::6'
+        $p = @(Get-RedesPropuestas)
+        Assert-Que ((($p | ForEach-Object { ($_ -split '#')[0].Trim() }) -join ' ') -eq '192.168.1.0/24 10.20.30.0/24 45.10.0.9/32 2001:db8:10:20::/64 198.51.100.7') ($p -join ' | ')
+        $ruta = Join-Path $temporal 'p.txt'; [IO.File]::WriteAllLines($ruta, $p); Assert-RedesCubren (Read-RedesSeguras $ruta) ''
+        $script:F.Sesion.Direccion = '192.168.1.80'; Assert-Que ((Get-RedesPropuestas) -notlike '*conectado*').Count 'repite la dirección'
+    }
     Prueba 'IPv4: la expresión acepta justo la red, en todos los prefijos' {
         $azar = New-Object Random 7
         foreach ($prefijo in 8..32) {
@@ -174,6 +170,7 @@ try {
         Assert-Que ($script:F.Auditoria -eq 3) 'auditoría'
         Assert-Que ($script:F.CarpetasProtegidas -contains $script:RutaBase) 'permisos'
         Assert-Que ($script:F.Reglas.Count -eq 0) 'no crea reglas'
+        Assert-Que ((Test-Path -LiteralPath $script:F.Programas['BeitonIDS']) -and $script:F.Programas['BeitonIDS'] -like "$script:RutaBase\*") 'Aplicaciones'
     }
     Prueba 'no cambia nada si falta la otra entrada, el permiso, la lista o tu dirección' {
         $e = New-Escenario
@@ -198,12 +195,13 @@ try {
         Assert-Falla { Install-IDS @e } 'SHA-256'
         [IO.File]::AppendAllText($e.Zip, 'x'); Assert-Falla { Install-IDS @e } 'mide'
     }
-    foreach ($donde in 'Protect-SisCarpeta', 'Set-SisAuditoria', 'New-SisServicio', 'Start-SisServicio') {
+    foreach ($donde in 'Protect-SisCarpeta', 'Set-SisPrograma', 'Set-SisAuditoria', 'New-SisServicio', 'Start-SisServicio') {
         Prueba "si falla $donde, deja el servidor como estaba" {
             $e = New-Escenario; $script:F.Falla[$donde] = $true
             Assert-Falla { Install-IDS @e } "falla simulada en $donde"
             Assert-Que (-not (Test-Path $script:RutaBase)) 'quedó la carpeta'
             Assert-Que ($script:F.Servicios.Count -eq 0) 'quedó el servicio'
+            Assert-Que ($script:F.Programas.Count -eq 0) 'quedó en Aplicaciones'
             if ($donde -ne 'Set-SisAuditoria') { Assert-Que ($script:F.Auditoria -eq 1) 'quedó la auditoría' }
         }
     }
@@ -321,6 +319,7 @@ try {
         Assert-Que ($script:F.Servicios.Count -eq 0) 'servicio'
         Assert-Que ($script:F.Auditoria -eq 1) 'auditoría'
         Assert-Que (-not (Test-Path $script:RutaBase)) 'carpeta'
+        Assert-Que ($script:F.Programas.Count -eq 0) 'sigue en Aplicaciones'
         Uninstall-IDS   # repetirlo no falla
     }
     Prueba 'desinstalar respeta la auditoría si alguien la cambió después' {
@@ -332,7 +331,8 @@ try {
     }
     Prueba 'si desinstalar falla a medias, se puede repetir' {
         Install-Prueba; Enable-Bloqueo -Confirmo; Send-Intentos '8.8.4.4'; Invoke-CicloFalso
-        $script:F.Falla['Remove-SisRegla'] = $true; Assert-Falla { Uninstall-IDS } 'para poder repetir'
+        $script:F.Falla['Remove-SisRegla'] = $true; Assert-Falla { Uninstall-IDS } 'para poder quitarlo'
+        Assert-Que ($script:F.Programas.Count -eq 1) 'ya no está en Aplicaciones y no se puede repetir'
         $script:F.Falla.Clear(); Uninstall-IDS
         Assert-Que ($script:F.Reglas.Count -eq 0 -and $script:F.Auditoria -eq 1 -and -not (Test-Path $script:RutaBase)) 'quedó algo'
     }
@@ -352,6 +352,63 @@ try {
             'SRV,System,Inicio de sesión,{0cce9215-69ae-11d9-bed3-505054503030},Aciertos y errores,,3'
         Assert-Que ((ConvertFrom-RespaldoAuditoria $csv $g) -eq 3) 'valor'
         Assert-Falla { ConvertFrom-RespaldoAuditoria $csv[0..1] $g } 'No se pudo leer'
+    }
+    }
+
+    if ($Parte -like 'ventana*') {
+    Write-Host 'Instalador con ventana (compilado para pruebas, con el Windows falso dentro)'
+    . (Join-Path $raiz 'instalador\compilar.ps1')
+    function New-InstaladorPrueba([string]$Extra = '') {
+        $e = New-Escenario; $copia = $e.Paquete
+        $falso = foreach ($a in 'sistema-falso.ps1', 'motor-falso.ps1') { [IO.File]::ReadAllText((Join-Path $PSScriptRoot $a)) }
+        $falso += "`nNew-Falso; New-MotorFalso`n`$script:RutaBase = '$script:RutaBase'; `$script:EsperaMaxima = 2`n$Extra`n"
+        [IO.File]::WriteAllText((Join-Path $copia 'sistema.ps1'), ($falso -join "`n"), (New-Object Text.UTF8Encoding $true))
+        Remove-Item -LiteralPath (Join-Path $copia 'Beiton-IDS-Quitar.exe')
+        $exe = Join-Path $temporal 'Instalar.exe'
+        New-InstaladorIDS -Salida $exe -Paquete $copia -Zip $e.Zip -Version '0.0.1' -Prueba
+        $exe
+    }
+    function Invoke-Ventana([string]$Exe, [string]$Lista) {
+        $fotos = Join-Path $temporal ([IO.Path]::GetFileNameWithoutExtension($Exe) + [Guid]::NewGuid().ToString('N').Substring(0, 4))
+        [void](New-Item -ItemType Directory -Path $fotos)
+        $inicio = New-Object Diagnostics.ProcessStartInfo $Exe, ("`"$fotos`"" + $(if ($Lista) { " `"$Lista`"" }))
+        $inicio.UseShellExecute = $false
+        $p = [Diagnostics.Process]::Start($inicio)
+        if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'la ventana no terminó' }
+        Assert-Que (-not (Test-Path (Join-Path $fotos 'error.txt'))) 'el botón estaba activo sin confirmar'
+        if ($env:BEITONIDS_CAPTURAS) { Get-ChildItem $fotos -Filter *.png | ForEach-Object { Copy-Item $_.FullName (Join-Path $env:BEITONIDS_CAPTURAS "$($Titulo.Split(' ')[0..3] -join '-')-$(Split-Path $fotos -Leaf)-$($_.Name)") } }
+        [pscustomobject]@{ Codigo = $p.ExitCode; Texto = [IO.File]::ReadAllText((Join-Path $fotos 'mensaje.txt')) }
+    }
+    if ($Parte -eq 'ventana') {
+    Prueba 'instala con lo que propone la ventana, y el programa que quita lo quita' {
+        $r = Invoke-Ventana (New-InstaladorPrueba)
+        Assert-Que ($r.Codigo -eq 0 -and $r.Texto -like 'Listo.*no bloquea a nadie*') "$($r.Codigo): $($r.Texto)"
+        Assert-Que ((Read-Estado).version -eq '4.1.0') 'no instaló'
+        Assert-Que (Test-Path -LiteralPath (Join-Path (Get-Rutas).Herramientas 'TERCEROS.md')) 'falta el aviso de licencia'
+        Assert-Que ([IO.File]::ReadAllText((Get-Rutas).Redes) -like '*192.168.1.0/24*198.51.100.7*') 'lista'
+        $quitar = Join-Path $temporal 'Quitar.exe'; Copy-Item -LiteralPath (Get-Rutas).Quitar -Destination $quitar
+        $r = Invoke-Ventana $quitar
+        Assert-Que ($r.Codigo -eq 0 -and -not (Test-Path -LiteralPath $script:RutaBase)) "no quitó: $($r.Texto)"
+    }
+    Prueba 'una lista mala no instala nada y dice qué renglón corregir' {
+        $r = Invoke-Ventana (New-InstaladorPrueba) '192.168.1.5/24'
+        Assert-Que ($r.Codigo -eq 1 -and $r.Texto -like '*Renglón 1*¿Quisiste decir 192.168.1.0/24?*') "$($r.Codigo): $($r.Texto)"
+        Assert-Que (-not (Test-Path -LiteralPath $script:RutaBase)) 'instaló'
+    }
+    } else {
+    Prueba 'pide tu dirección si no la puede saber, y muestra la falla si no arranca' {
+        $r = Invoke-Ventana (New-InstaladorPrueba "`$script:F.Sesion = [pscustomobject]@{ Tipo = 'Desconocida' }") "192.168.1.0/24`n2001:db8:10:20::/64`n198.51.100.7"
+        Assert-Que ($r.Codigo -eq 0) "$($r.Texto)"
+        Remove-Item -LiteralPath $script:RutaBase -Recurse -Force; Remove-Item (Join-Path $temporal '*') -Recurse -Force
+        $r = Invoke-Ventana (New-InstaladorPrueba "`$script:F.Falla['Start-SisServicio'] = `$true")
+        Assert-Que ($r.Codigo -eq 1 -and $r.Texto -like 'No se instaló: falla simulada*' -and -not (Test-Path -LiteralPath $script:RutaBase)) "$($r.Texto)"
+    }
+    Prueba 'el programa que se entrega pide permiso de administrador y no lleva nada de las pruebas' {
+        $exe = Join-Path $temporal 'x.exe'; $vacia = Join-Path $temporal 'vacia'; [void](New-Item -ItemType Directory $vacia)
+        New-ProgramaIDS -Salida $exe -Contenido $vacia -Version '0.0.1'
+        $texto = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+        Assert-Que ($texto -like '*level="requireAdministrator"*' -and $texto -notlike '*Automatico*') 'compilado como prueba'
+    }
     }
     }
 

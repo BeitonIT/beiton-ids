@@ -30,4 +30,6 @@ En ejemplos, solo direcciones de documentación (`192.0.2.0/24`, `198.51.100.0/2
 - PowerShell 5.1, sin módulos de fuera. Los `.ps1` van en UTF-8 **con BOM** (sin él, 5.1 rompe los acentos; hay una prueba).
 - `sistema.ps1` es lo único que toca Windows y no decide nada; `nucleo.ps1` decide. Función nueva en `sistema.ps1`: también en
   `pruebas/sistema-falso.ps1`, con los mismos parámetros.
+- `instalador/Instalador.cs` solo muestra y corre los scripts; no decide nada. El compilador de Windows entiende hasta C# 5.
+- **Nunca abrir en la computadora de desarrollo el `.exe` que hace `armar.ps1`:** instala de verdad. Para verlo, `pruebas\correr.ps1`.
 - En 5.1 un resultado de un solo elemento no trae `.Count`: envolver en `@()`.

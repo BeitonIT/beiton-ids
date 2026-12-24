@@ -1,15 +1,15 @@
-﻿# Junta el paquete en ..\Despliegue. Sin -Zip queda sin el motor y hay que ponerlo antes de instalar.
+﻿# Hace el instalador, un solo .exe con todo dentro, en ..\Despliegue. Pide el archivo oficial de IPBan ya bajado.
 [CmdletBinding()]
-param([string]$Zip, [string]$Destino)
+param([Parameter(Mandatory = $true)][string]$Zip, [string]$Destino)
 $ErrorActionPreference = 'Stop'
 # En PowerShell 5.1 $PSScriptRoot viene vacío dentro de param() al correr con -File.
 if (-not $Destino) { $Destino = Join-Path (Split-Path $PSScriptRoot -Parent) 'Despliegue' }
-. (Join-Path $PSScriptRoot 'paquete\nucleo.ps1')
-$carpeta = Join-Path $Destino 'Beiton-IDS-prueba-1'
-foreach ($salida in $carpeta, "$carpeta.zip") { if (Test-Path -LiteralPath $salida) { throw "Ya existe $salida. Muévelo antes de armar otro." } }
-if ($Zip) { Assert-ZipIPBan $Zip ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'paquete\ipban.json')) | ConvertFrom-Json) }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'paquete') -Destination $carpeta -Recurse
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'TERCEROS.md') -Destination $carpeta
-if ($Zip) { Copy-Item -LiteralPath $Zip -Destination $carpeta }
-Compress-Archive -Path $carpeta -DestinationPath "$carpeta.zip"
-Write-Host "Armado: $carpeta.zip$(if (-not $Zip) { ' (SIN el archivo de IPBan)' })"
+$paquete = Join-Path $PSScriptRoot 'paquete'
+. (Join-Path $paquete 'nucleo.ps1')
+. (Join-Path $PSScriptRoot 'instalador\compilar.ps1')
+$salida = Join-Path $Destino "Beiton-IDS-Instalar-$script:VersionIDS.exe"
+if (Test-Path -LiteralPath $salida) { throw "Ya existe $salida. Muévelo antes de armar otro." }
+Assert-ZipIPBan $Zip ([IO.File]::ReadAllText((Join-Path $paquete 'ipban.json')) | ConvertFrom-Json)
+New-InstaladorIDS -Salida $salida -Paquete $paquete -Zip $Zip -Version $script:VersionIDS
+Write-Host "Armado: $salida"
+Write-Host "SHA-256: $((Get-FileHash -LiteralPath $salida -Algorithm SHA256).Hash.ToLower())"
