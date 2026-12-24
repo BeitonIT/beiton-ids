@@ -1,8 +1,38 @@
 # Beiton IDS
 
-Detector de intrusos para servidores Windows: bloquea en el firewall las direcciones con muchos intentos fallidos de entrar por
-Escritorio remoto, SQL Server, FTP de IIS, FileMaker Server, Active Directory y otros servicios. Usa [IPBan](https://github.com/DigitalRuby/IPBan) como motor y trae un panel propio en cada equipo. **En pruebas:**
-todavía no se ha comprobado en un servidor real.
+> **Fase beta: puede contener errores.** Todavía no se ha comprobado en un servidor real. Pruébalo primero en un equipo que no sea crítico y al que
+> puedas entrar de otra forma.
+
+Detector de intrusos para Windows. Vigila los intentos fallidos de entrar y bloquea la dirección en el firewall. Es libre, se maneja desde un panel en
+el propio equipo y usa [IPBan](https://github.com/DigitalRuby/IPBan) como motor.
+
+## Qué hace
+
+- Vigila Escritorio remoto, Active Directory, SQL Server, FTP de IIS, FileMaker Server, Exchange, MySQL, PostgreSQL y otros servicios.
+- Bloquea después de los intentos que elijas, y más tiempo a quien insiste.
+- Nunca bloquea tus redes seguras. Si activas el bloqueo y nadie confirma en 10 minutos, se quita solo.
+- Muestra bloqueos, avisos y registro, y da sugerencias para proteger el equipo.
+- No abre puertos ni manda datos.
+
+## Cómo se instala
+
+1. Descarga el instalador y ábrelo con doble clic. Todavía no va firmado, así que Windows avisa que el editor es desconocido.
+2. Escribe las redes desde donde administras el equipo.
+3. Empieza en observación, sin bloquear a nadie. Cuando estés listo, activa el bloqueo en Ajustes.
+
+Las instrucciones completas están en [`paquete/LEEME.md`](paquete/LEEME.md).
+
+## Ayuda
+
+[soporte.beiton.mx](https://soporte.beiton.mx)
+
+## Licencia
+
+[GPL v3](LICENSE). IPBan no es parte de este código y lleva su propia licencia (MIT): [`TERCEROS.md`](TERCEROS.md).
+
+Hecho por Beiton IT · [beiton.mx](https://beiton.mx)
+
+## Para programadores
 
 - `paquete/`: lo que se instala. Instrucciones en [`paquete/LEEME.md`](paquete/LEEME.md).
 - `docs/ipban-4.1.0.md`: qué hace IPBan por dentro y por qué se configura así.
@@ -13,11 +43,7 @@ todavía no se ha comprobado en un servidor real.
 - `diseno/`: colores y controles que comparten el panel y el instalador (WPF, que ya viene en Windows).
 - `armar.ps1`: hace el instalador, un solo `.exe`.
 
-## Licencia
-
-[GPL v3](LICENSE). IPBan no es parte de este código y lleva su propia licencia (MIT): [`TERCEROS.md`](TERCEROS.md).
-
-## Pruebas
+### Pruebas
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File pruebas\correr.ps1
@@ -27,7 +53,7 @@ Tardan unos 30 segundos, no piden permisos y no tocan el firewall, los servicios
 falso dentro y los abren fuera de la pantalla. El motor de las pruebas
 es una **imitación** de IPBan: comprueban este paquete, no IPBan ni las llamadas reales a Windows de `sistema.ps1`.
 
-## Armar el instalador
+### Armar el instalador
 
 Usa el compilador que ya trae Windows (.NET Framework 4). La versión está en `paquete/nucleo.ps1`.
 
