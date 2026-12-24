@@ -22,6 +22,7 @@
   <Geometry x:Key="Escudo">M50,3 L92,17 L92,50 C92,75 72,90 50,98 C28,90 8,75 8,50 L8,17 Z</Geometry>
   <Geometry x:Key="Palomita">M29,50 L45,66 L72,34</Geometry>
 
+  <!-- Medidas de los controles: múltiplos de 4, para que con Windows al 125, 150 o 175 % el redondeo no recorte los bordes. -->
   <Style x:Key="Titulo" TargetType="TextBlock"><Setter Property="FontSize" Value="26"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
   <Style x:Key="Subtitulo" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
   <Style x:Key="Nota" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Suave}"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="20"/></Style>
@@ -33,7 +34,7 @@
 
   <Style x:Key="Secundario" TargetType="Button">
     <Setter Property="Background" Value="{StaticResource Tarjeta}"/><Setter Property="Foreground" Value="{StaticResource Texto}"/>
-    <Setter Property="BorderBrush" Value="#C6CFD8"/><Setter Property="Padding" Value="16,0"/><Setter Property="Height" Value="38"/>
+    <Setter Property="BorderBrush" Value="#C6CFD8"/><Setter Property="Padding" Value="16,0"/><Setter Property="Height" Value="40"/>
     <Setter Property="MinWidth" Value="96"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
       <Grid>
@@ -57,7 +58,7 @@
     <Setter Property="Foreground" Value="{StaticResource Rojo}"/><Setter Property="BorderBrush" Value="#DFA39D"/>
   </Style>
   <Style x:Key="Paso" TargetType="Button" BasedOn="{StaticResource Secundario}">
-    <Setter Property="MinWidth" Value="36"/><Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/><Setter Property="FontSize" Value="18"/><Setter Property="FontWeight" Value="Normal"/>
+    <Setter Property="MinWidth" Value="40"/><Setter Property="Width" Value="40"/><Setter Property="Height" Value="40"/><Setter Property="BorderBrush" Value="{StaticResource BordeCampo}"/><Setter Property="Padding" Value="0"/><Setter Property="FontSize" Value="18"/><Setter Property="FontWeight" Value="Normal"/>
   </Style>
 
   <Style x:Key="Menu" TargetType="RadioButton">
@@ -101,14 +102,14 @@
     <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
       <DockPanel Background="Transparent">
-        <Border x:Name="b" Width="22" Height="22" CornerRadius="5" BorderThickness="2" BorderBrush="{StaticResource BordeCampo}" Background="{StaticResource Tarjeta}" VerticalAlignment="Top" Margin="0,0,12,0">
+        <Border x:Name="b" Width="20" Height="20" CornerRadius="5" BorderThickness="2" BorderBrush="{StaticResource BordeCampo}" Background="{StaticResource Tarjeta}" VerticalAlignment="Top" Margin="0,0,12,0">
           <TextBlock x:Name="si" Style="{StaticResource Icono}" Text="&#xE73E;" FontSize="13" Foreground="White" HorizontalAlignment="Center" Visibility="Hidden"/>
         </Border>
         <ContentPresenter VerticalAlignment="Center"/>
       </DockPanel>
       <ControlTemplate.Triggers>
-        <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource Acento}"/><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Acento}"/><Setter TargetName="si" Property="Visibility" Value="Visible"/></Trigger>
-        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Texto}"/></Trigger>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource Acento}"/><Setter TargetName="b" Property="BorderThickness" Value="0"/><Setter TargetName="si" Property="Visibility" Value="Visible"/></Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Texto}"/><Setter TargetName="b" Property="BorderThickness" Value="2"/></Trigger>
         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
@@ -116,11 +117,12 @@
 
   <Style TargetType="TextBox">
     <Setter Property="Background" Value="{StaticResource Tarjeta}"/><Setter Property="Foreground" Value="{StaticResource Texto}"/><Setter Property="Padding" Value="10,0"/>
-    <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="MinHeight" Value="38"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="MinHeight" Value="40"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
-      <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{StaticResource BordeCampo}" BorderThickness="1">
+      <Grid>
+        <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{StaticResource BordeCampo}" BorderThickness="1"/>
         <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-      </Border>
+      </Grid>
       <ControlTemplate.Triggers>
         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Acento}"/></Trigger>
         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger>

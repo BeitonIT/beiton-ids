@@ -30,7 +30,7 @@ static class Diseno
         ventana.Background = Color("Fondo");
         ventana.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         TextOptions.SetTextFormattingMode(ventana, TextFormattingMode.Display);
-        ventana.UseLayoutRounding = true;
+        ventana.UseLayoutRounding = ventana.SnapsToDevicePixels = true;
         using (var i = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location))
             ventana.Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(i.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         return raiz;

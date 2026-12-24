@@ -12,7 +12,7 @@ Requisitos: Windows 10 (1607), 11 o Server 2016 o posterior, de 64 bits, con el 
 
 ## 2. Instalar (no bloquea a nadie)
 
-Doble clic en `Beiton-IDS-Instalar-0.5.1.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
+Doble clic en `Beiton-IDS-Instalar-0.5.2.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
 editor es desconocido.
 
 La ventana ya trae la red del equipo y la dirección desde la que estás conectado. Agrega las que falten, marca la casilla y presiona
@@ -44,7 +44,7 @@ Menú Inicio → **Beiton IDS**. Solo se abre en el propio equipo y pide permiso
 - **Avisos:** cada bloqueo y desbloqueo, con un contador de los nuevos en el menú. Todo se queda en el equipo: no se manda nada por correo ni por internet.
 - **Registro:** lo que ha pasado, con buscador. Muestra a lo más los últimos 1000 renglones; el archivo completo es `C:\Program Files\BeitonIDS\motor\logfile.txt`.
 - **Redes seguras:** las que nunca se bloquean. No se guarda si falta la red del equipo o la dirección desde la que estás conectado.
-- **Servicios:** por dónde se vigila (Escritorio remoto, SQL Server, VPN, correo…). Cada uno se apaga o lleva sus propios intentos. Al guardar, el servicio se reinicia en unos segundos; los bloqueos no se sueltan.
+- **Servicios:** por dónde se vigila (Escritorio remoto, SQL Server, VPN, correo…). Cada uno se apaga o se bloquea con otro número de intentos fallidos. Al guardar, el servicio se reinicia en unos segundos; los bloqueos no se sueltan.
 - **Ajustes:** observar o bloquear, cuántos intentos y por cuánto tiempo. **Bloquear más tiempo a quien insiste** es un segundo bloqueo, en horas o para siempre, para quien vuelve a fallar al terminar el primero: al juntar otra vez los intentos, o al primer fallo.
 - **Sugerencias:** lo que conviene mejorar en el equipo; solo revisa, no cambia nada. Abajo, un buzón para escribir a Beiton: abre tu correo con el mensaje y tú lo envías.
 

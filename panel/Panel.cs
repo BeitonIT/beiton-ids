@@ -160,34 +160,43 @@ sealed class FilaServicio
     public readonly string Clave;
     readonly CheckBox vigila, propios;
     readonly Numero intentos;
+    readonly TextBlock general;
     public readonly Grid Vista = new Grid { Margin = new Thickness(0, 7, 0, 7) };
+    int numeroGeneral = 5;
+    readonly Action verGeneral;
     public event Action Cambio;
+
+    public void General(int n) { numeroGeneral = n; verGeneral(); }
 
     public FilaServicio(string clave, string nombre, bool si, int veces, FrameworkElement estilos)
     {
         Clave = clave;
         Func<string, Style> estilo = n => (Style)estilos.FindResource(n);
         vigila = new CheckBox { Style = estilo("Casilla"), Content = nombre, IsChecked = si, VerticalAlignment = VerticalAlignment.Center };
-        propios = new CheckBox { Style = estilo("Casilla"), Content = "Intentos propios", IsChecked = veces > 0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 14, 0) };
-        var caja = new TextBox { Width = 52, Margin = new Thickness(6, 0, 6, 0), TextAlignment = TextAlignment.Center, Padding = new Thickness(2, 0, 2, 0), MaxLength = 2, Text = (veces > 0 ? veces : 5).ToString() };
+        propios = new CheckBox { Style = estilo("Casilla"), Content = "Otro número", IsChecked = veces > 0, VerticalAlignment = VerticalAlignment.Center, Width = 128 };
+        var caja = new TextBox { Width = 52, Margin = new Thickness(8, 0, 8, 0), TextAlignment = TextAlignment.Center, Padding = new Thickness(2, 0, 2, 0), MaxLength = 2, Text = (veces > 0 ? veces : 5).ToString() };
         Button menos = new Button { Style = estilo("Paso"), Content = "−" }, mas = new Button { Style = estilo("Paso"), Content = "+" };
-        System.Windows.Automation.AutomationProperties.SetName(propios, "Intentos propios de " + nombre);
+        System.Windows.Automation.AutomationProperties.SetName(propios, "Otro número de intentos para " + nombre);
         System.Windows.Automation.AutomationProperties.SetName(caja, "Intentos de " + nombre);
         System.Windows.Automation.AutomationProperties.SetName(menos, "Menos intentos de " + nombre);
         System.Windows.Automation.AutomationProperties.SetName(mas, "Más intentos de " + nombre);
         intentos = new Numero(caja, menos, mas, 3, 50);
-        var pasos = new StackPanel { Orientation = Orientation.Horizontal };
+        var pasos = new StackPanel { Orientation = Orientation.Horizontal, Width = 148 };
+        general = new TextBlock { Style = estilo("Nota"), VerticalAlignment = VerticalAlignment.Center };
         pasos.Children.Add(menos); pasos.Children.Add(caja); pasos.Children.Add(mas);
         Vista.ColumnDefinitions.Add(new ColumnDefinition());
         Vista.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Vista.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(propios, 1); Grid.SetColumn(pasos, 2);
-        Vista.Children.Add(vigila); Vista.Children.Add(propios); Vista.Children.Add(pasos);
+        Vista.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(148) });
+        Grid.SetColumn(propios, 1); Grid.SetColumn(pasos, 2); Grid.SetColumn(general, 2);
+        Vista.Children.Add(vigila); Vista.Children.Add(propios); Vista.Children.Add(pasos); Vista.Children.Add(general);
         Action ver = delegate
         {
             propios.IsEnabled = vigila.IsChecked == true;
             pasos.Visibility = vigila.IsChecked == true && propios.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
+            general.Text = vigila.IsChecked != true ? "No se vigila" : propios.IsChecked == true ? "" : numeroGeneral + ", como en Ajustes";
         };
+        verGeneral = ver;
+        propios.Click += delegate { if (propios.IsChecked == true) intentos.Valor = numeroGeneral; };
         RoutedEventHandler toca = delegate { ver(); if (Cambio != null) Cambio(); };
         vigila.Checked += toca; vigila.Unchecked += toca; propios.Checked += toca; propios.Unchecked += toca;
         intentos.Cambio += delegate { if (Cambio != null) Cambio(); };
@@ -308,7 +317,7 @@ sealed class Panel : Window
         RoutedEventHandler tocaFuerte = delegate { VerFuerte(); toca(); };
         fuerte.Checked += tocaFuerte; fuerte.Unchecked += tocaFuerte; siempre.Checked += tocaFuerte; siempre.Unchecked += tocaFuerte;
         otraVez.Checked += tocaFuerte; primerFallo.Checked += tocaFuerte; horasFuerte.Cambio += toca;
-        intentos.Cambio += toca; horas.Cambio += toca; minutos.Cambio += toca;
+        intentos.Cambio += toca; intentos.Cambio += delegate { foreach (var s in servicios) s.General(intentos.Valor); }; horas.Cambio += toca; minutos.Cambio += toca;
         guardarAjustes.Click += async delegate
         {
             bool bloquea = bloquear.IsChecked == true;
@@ -492,6 +501,7 @@ sealed class Panel : Window
             var p = s.Split('|');
             var fila = new FilaServicio(p[0], p[3], p[1] == "True", int.Parse(p[2]), raiz);
             fila.Cambio += delegate { if (!cambiandoCampos) serviciosTocados = true; };
+            fila.General(intentos.Valor);
             servicios.Add(fila);
             caja.Children.Add(fila.Vista);
         }
@@ -640,8 +650,15 @@ sealed class Panel : Window
     }
 
 #if PRUEBA
-    void Foto(string nombre) { Diseno.Foto(this, Path.Combine(args[0], nombre + ".png")); }
+    void Foto(string nombre) { UpdateLayout(); SinRecortes(raiz); Diseno.Foto(this, Path.Combine(args[0], nombre + ".png")); }
     void Ir(string pagina) { El<RadioButton>("ir" + pagina).IsChecked = true; UpdateLayout(); }
+    // Un cuadro recortado pierde un borde.
+    void SinRecortes(DependencyObject o)
+    {
+        var c = o as Control;
+        if (c != null && c.IsVisible && (c is TextBox || c is Button || c is CheckBox) && LayoutInformation.GetLayoutClip(c) != null) Comprobar(false, "recortado: " + c.Name + " " + c.GetType().Name + " " + c.ActualWidth + "x" + c.ActualHeight + " en " + LayoutInformation.GetLayoutClip(c).Bounds);
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) SinRecortes(VisualTreeHelper.GetChild(o, i));
+    }
     void Comprobar(bool bien, string que) { if (!bien) { Falla = true; File.AppendAllText(Path.Combine(args[0], "fallas.txt"), que + " [" + Texto("avisoTexto").Text + "]\n"); } }
     List<Renglon> Filas(DataGrid t) { return t.Items.Cast<Renglon>().ToList(); }
     async Task Pulsar(Button b)
