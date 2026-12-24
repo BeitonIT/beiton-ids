@@ -1,0 +1,10 @@
+# Nunca al repo: el instalador de IPBan, datos de un servidor ni registros
+*.zip
+*.exe
+*.sqlite*
+*.log
+logfile*.txt
+estado.json
+redes-seguras.local.txt
+.env
+.env.*
