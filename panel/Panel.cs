@@ -211,7 +211,7 @@ sealed class FilaServicio
 
 sealed class Panel : Window
 {
-    const string Correo = "contacto@beiton.mx", Sitio = "https://beiton.mx";
+    const string Correo = "contacto@beiton.mx", Sitio = "https://beiton.mx", Soporte = "https://soporte.beiton.mx";
 
     readonly Motor motor;
     readonly string[] args;
@@ -336,6 +336,7 @@ sealed class Panel : Window
             if (enlace.Length > 2000) { Copiar("Es largo para abrirlo solo. Ya está copiado: pégalo en un correo para " + Correo + "."); return; }
             Abrir(enlace, "Se abrió tu correo con el mensaje. Falta que lo envíes tú. Si no se abrió, usa Copiar.");
         };
+        El<Button>("pedirSoporte").Click += delegate { Abrir(Soporte, "Se abrió la página de soporte en tu navegador. Si no se abrió, entra a soporte.beiton.mx."); };
         El<System.Windows.Documents.Hyperlink>("sitio").Click += delegate { Abrir(Sitio, ""); };
         El<Button>("preguntaSi").Click += delegate { Contestar(true); };
         El<Button>("preguntaNo").Click += delegate { Contestar(false); };
@@ -721,7 +722,8 @@ sealed class Panel : Window
             Comprobar(El<StackPanel>("listaConsejos").Children.Count == 5 && !escribirIdea.IsEnabled, "consejos: " + El<StackPanel>("listaConsejos").Children.Count + " " + Texto("resumenConsejos").Text);
             Foto("14-sugerencias"); idea.Text = "Más \"color\" & luz"; El<ScrollViewer>("paginaSugerencias").ScrollToEnd(); await Pulsar(escribirIdea); Foto("15-buzon");
             El<System.Windows.Documents.Hyperlink>("sitio").RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
-            Comprobar(File.ReadAllText(Path.Combine(args[0], "enlaces.txt")) == "mailto:contacto@beiton.mx?subject=Sugerencia%20para%20Beiton%20IDS&body=M%C3%A1s%20%22color%22%20%26%20luz%0D%0A%0D%0ABeiton%20IDS%20" + version + "\nhttps://beiton.mx\n", "enlaces");
+            await Pulsar(El<Button>("pedirSoporte"));
+            Comprobar(File.ReadAllText(Path.Combine(args[0], "enlaces.txt")) == "mailto:contacto@beiton.mx?subject=Sugerencia%20para%20Beiton%20IDS&body=M%C3%A1s%20%22color%22%20%26%20luz%0D%0A%0D%0ABeiton%20IDS%20" + version + "\nhttps://beiton.mx\nhttps://soporte.beiton.mx\n", "enlaces");
 
             Ir("Ajustes"); intentos.Valor = 7; horas.Valor = 2; minutos.Valor = 30; await Pulsar(guardarAjustes); Foto("7-ajustes");
             Comprobar(intentos.Valor == 7 && horas.Valor == 2 && minutos.Valor == 30 && bloquear.IsChecked == true && !ajustesTocados, "guardar ajustes");

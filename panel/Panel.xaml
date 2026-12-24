@@ -116,9 +116,14 @@
 
       <ScrollViewer x:Name="paginaSugerencias" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,0,-14,0"><StackPanel Margin="0,0,14,0">
         <DockPanel Margin="0,0,0,16"><Button x:Name="revisarConsejos" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Revisar otra vez" VerticalAlignment="Top"/><StackPanel Margin="0,0,24,0"><TextBlock Style="{StaticResource Titulo}" Text="Sugerencias"/><TextBlock x:Name="resumenConsejos" Style="{StaticResource Nota}" Margin="0,2,0,0"/></StackPanel></DockPanel>
+        <Border Style="{StaticResource Caja}" Margin="0,0,0,12"><DockPanel>
+          <Button x:Name="pedirSoporte" DockPanel.Dock="Right" Style="{StaticResource Principal}" Content="Pedir soporte" Margin="16,0,0,0" VerticalAlignment="Center"/>
+          <TextBlock Style="{StaticResource Icono}" Text="&#xE8F2;" FontSize="20" Foreground="{StaticResource Acento}" Margin="0,2,16,0" VerticalAlignment="Top"/>
+          <StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="¿Necesitas ayuda?"/><TextBlock Style="{StaticResource Nota}" Margin="0,3,0,0" Text="Levanta un ticket con Beiton IT y da seguimiento a la respuesta. También puedes entrar desde otro equipo a soporte.beiton.mx."/></StackPanel>
+        </DockPanel></Border>
         <StackPanel x:Name="listaConsejos"/>
         <Border Style="{StaticResource Caja}" Margin="0,14,0,0"><StackPanel>
-          <TextBlock Style="{StaticResource Subtitulo}" Text="¿Tienes una idea o algo no funciona?"/>
+          <TextBlock Style="{StaticResource Subtitulo}" Text="¿Tienes una idea para mejorar Beiton IDS?"/>
           <TextBlock Style="{StaticResource Nota}" Margin="0,3,0,12" Text="Escríbela y se abre tu correo con el mensaje listo para contacto@beiton.mx. Tú lo envías; solo lleva lo que escribas y la versión. Si este equipo no tiene correo, cópialo y mándalo desde otro."/>
           <TextBox x:Name="idea" Style="{StaticResource Lista}" FontFamily="{StaticResource Letra}" Height="110" MaxLength="1000" TextWrapping="Wrap" AutomationProperties.Name="Tu sugerencia"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0"><Button x:Name="copiarIdea" Style="{StaticResource Secundario}" Content="Copiar" IsEnabled="False"/><Button x:Name="escribirIdea" Style="{StaticResource Principal}" Content="Abrir en mi correo" Margin="10,0,0,0" IsEnabled="False"/></StackPanel>
