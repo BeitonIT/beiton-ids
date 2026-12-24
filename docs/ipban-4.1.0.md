@@ -48,6 +48,8 @@ IPBan no trae modo de observación. Aquí se logra con `WhitelistRegex=.`: todo 
 - `<prefijo>GlobalWhitelist_0`, `GlobalBlacklist_0` y `EXTRA_…`: solo si se usan esas opciones. Aquí van vacías.
 - Al arrancar cambia de nombre las reglas viejas `IPBan_0`, `IPBan_1000`… Por eso no se instala donde ya las hay.
 - No arranca si el firewall de Windows está apagado.
+- Suelta las direcciones escritas en `motor\unban.txt`, una por renglón, en su siguiente vuelta, y borra el archivo. Así desbloquea el panel.
+- `logfile.txt` va en la hora del equipo; las fechas de `ipban.sqlite`, en milisegundos y hora universal.
 - Revisa la configuración y los bloqueos cada 15 segundos. Al arrancar vuelve a poner los bloqueos de `ipban.sqlite`.
 
 ## Cómo se desinstala

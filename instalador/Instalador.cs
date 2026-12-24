@@ -139,6 +139,10 @@ sealed class Ventana : Form
     readonly Button cerrar = new Button();
     bool trabajando;
     bool terminado;
+#if !QUITAR
+    readonly Label alInstalar, actualiza, tituloRedes, textoRedes;
+    bool yaInstalado;
+#endif
     public bool Bien;
 
     static readonly Color Rojo = Color.FromArgb(170, 30, 30);
@@ -154,6 +158,7 @@ sealed class Ventana : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
@@ -172,9 +177,12 @@ sealed class Ventana : Form
 #else
         Text = "Instalar Beiton IDS";
         agregar(Texto("Instalar Beiton IDS", 15, FontStyle.Bold));
-        agregar(Texto("Vigila los intentos fallidos de entrar a este equipo. Al instalar solo observa: todavía no bloquea a nadie.", 0, FontStyle.Regular));
-        agregar(Texto("Redes seguras", 0, FontStyle.Bold));
-        agregar(Texto("Nunca se bloquean. Ya está la red de este equipo; agrega, una por renglón, las direcciones de internet desde donde se administra (oficina, casa).", 0, FontStyle.Regular));
+        agregar(alInstalar = Texto("Vigila los intentos fallidos de entrar a este equipo. Al instalar solo observa: todavía no bloquea a nadie.", 0, FontStyle.Regular));
+        actualiza = Texto("Beiton IDS ya está en este equipo. Se ponen los programas nuevos; los bloqueos, los ajustes y las redes seguras se quedan como están.", 0, FontStyle.Regular);
+        actualiza.Visible = false;
+        agregar(actualiza);
+        agregar(tituloRedes = Texto("Redes seguras", 0, FontStyle.Bold));
+        agregar(textoRedes = Texto("Nunca se bloquean. Ya está la red de este equipo; agrega, una por renglón, las direcciones de internet desde donde se administra (oficina, casa).", 0, FontStyle.Regular));
         redes.Multiline = true;
         redes.AcceptsReturn = true;
         redes.ScrollBars = ScrollBars.Vertical;
@@ -232,7 +240,7 @@ sealed class Ventana : Form
         cerrar.TabIndex = 1;
         cerrar.Text = "Cancelar";
         cerrar.Click += delegate { Close(); };
-        hacer.Click += async delegate { await Hacer(); };
+        hacer.Click += async delegate { if (Bien) AbrirPanel(); else await Hacer(); };
         agregar(botones);
         CancelButton = cerrar;
 
@@ -267,7 +275,7 @@ sealed class Ventana : Form
 #if QUITAR
         hacer.Enabled = libre;
 #else
-        hacer.Enabled = libre && entrada.Checked;
+        hacer.Enabled = Bien || (libre && (entrada.Checked || yaInstalado));
 #endif
         cerrar.Enabled = !trabajando;
         avance.Visible = trabajando;
@@ -296,6 +304,14 @@ sealed class Ventana : Form
         await Task.FromResult(0);
 #else
         var r = await Correr("proponer-redes.ps1", "", 2);
+        if (r.Codigo == 4)
+        {
+            yaInstalado = actualiza.Visible = true;
+            alInstalar.Visible = tituloRedes.Visible = textoRedes.Visible = redes.Visible = entrada.Visible = false;
+            hacer.Text = "Actualizar";
+            Actualizar();
+            return;
+        }
         // 0 = lista propuesta; 3 = igual, pero falta saber desde dónde está conectada la persona.
         if (r.Codigo == 0 || r.Codigo == 3) redes.Text = r.Texto.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
         else Decir("No se pudo leer la red de este equipo; escríbela tú. " + r.Texto, Rojo);
@@ -319,7 +335,7 @@ sealed class Ventana : Form
             argumentos += " -MiDireccion '" + ip + "'";
         }
         string lista = redes.Text;
-        Decir("Instalando… puede tardar un par de minutos.", Color.Black);
+        Decir(yaInstalado ? "Actualizando…" : "Instalando… puede tardar un par de minutos.", Color.Black);
         trabajando = true;
         Actualizar();
         try
@@ -332,20 +348,34 @@ sealed class Ventana : Form
         }
         catch (Exception e) { trabajando = false; Actualizar(); Decir("No se pudo continuar: " + e.Message, Rojo); return; }
         var r = await Correr("instalar.ps1", string.Format(argumentos, paquete.Ruta("redes-elegidas.txt").Replace("'", "''")), 10);
-        string bien = "Listo. Beiton IDS está observando este equipo y arranca solo con Windows. Todavía no bloquea a nadie.\n\n" +
-            "Para quitarlo: Aplicaciones de Windows, «Beiton IDS».";
+        string bien = yaInstalado ? "Listo. Beiton IDS quedó actualizado, con tu configuración como estaba.\n\nEl panel está en el menú Inicio: «Beiton IDS»." :
+            "Listo. Beiton IDS está observando: todavía no bloquea a nadie.\n\n" +
+            "El panel está en el menú Inicio: «Beiton IDS».";
 #endif
         Bien = r.Codigo == 0;
         if (Bien)
         {
             terminado = true;
             cerrar.Text = "Cerrar";
+#if QUITAR
             hacer.Visible = false;
+#else
+            hacer.Text = "Abrir el panel";
+#endif
             Actualizar();
             Decir(bien, Verde);
             cerrar.Focus();
         }
         else Decir(r.Texto, Rojo);
+    }
+
+    void AbrirPanel()
+    {
+#if !QUITAR
+        string panel = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"BeitonIDS\Beiton-IDS.exe");
+        try { Process.Start(new ProcessStartInfo(panel) { UseShellExecute = false }); Close(); }
+        catch (System.ComponentModel.Win32Exception e) { Decir("No se pudo abrir el panel: " + e.Message, Rojo); }
+#endif
     }
 
 #if PRUEBA
@@ -358,7 +388,7 @@ sealed class Ventana : Form
         Foto(args[0], "1-inicio");
         if (args.Length > 1) redes.Text = args[1];
         if (direccion.Visible) direccion.Text = "198.51.100.7";
-        if (hacer.Enabled != (hacer.Text == "Quitar")) File.WriteAllText(Path.Combine(args[0], "error.txt"), "El botón no debía estar así.");
+        if (hacer.Enabled != (hacer.Text != "Instalar")) File.WriteAllText(Path.Combine(args[0], "error.txt"), "El botón no debía estar así.");
         entrada.Checked = true;
         await Hacer();
         Foto(args[0], "2-final");

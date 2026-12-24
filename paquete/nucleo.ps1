@@ -1,7 +1,7 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
-$script:VersionIDS = '0.1.0'
+$script:VersionIDS = '0.2.0'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'
 $script:GrupoIPBan = 'IPBan'            # IPBan pone este grupo a todas las reglas que crea
@@ -18,6 +18,7 @@ function Get-Rutas {
         Herramientas = Join-Path $script:RutaBase 'herramientas'
         Redes        = Join-Path $script:RutaBase 'redes-seguras.txt'
         Quitar       = Join-Path $script:RutaBase 'Beiton-IDS-Quitar.exe'
+        Panel        = Join-Path $script:RutaBase 'Beiton-IDS.exe'
         Estado       = Join-Path $script:RutaBase 'estado.json'
         Ejecutable   = Join-Path $motor 'DigitalRuby.IPBan.exe'
         Config       = Join-Path $motor 'ipban.config'
@@ -90,17 +91,21 @@ function ConvertTo-RedSegura([string]$Texto) {
 
 function Read-RedesSeguras([string]$Ruta) {
     if (-not (Test-Path -LiteralPath $Ruta)) { throw "Falta la lista de redes seguras: $Ruta" }
+    ConvertFrom-ListaRedes ([IO.File]::ReadAllText($Ruta))
+}
+
+function ConvertFrom-ListaRedes([string]$Lista) {
     $redes = @()
     $errores = @()
     $numero = 0
-    foreach ($renglon in [IO.File]::ReadAllLines($Ruta)) {
+    foreach ($renglon in ($Lista -split '\r\n|\n|\r')) {
         $numero++
         $texto = ($renglon -split '#', 2)[0].Trim()
         if (-not $texto) { continue }
         try { $redes += ConvertTo-RedSegura $texto } catch { $errores += "  Renglón ${numero}: $($_.Exception.Message)" }
     }
     if ($errores) { throw ("La lista de redes seguras tiene errores:`n" + ($errores -join "`n")) }
-    if (-not $redes) { throw "La lista de redes seguras está vacía. Escribe la red local y las direcciones de quien administra en $Ruta" }
+    if (-not $redes) { throw "La lista de redes seguras está vacía. Escribe la red local y las direcciones de quien administra." }
     , $redes
 }
 
@@ -231,7 +236,7 @@ function Assert-RedesCubren($Redes, [string]$MiDireccion) {
             throw "Estás conectado desde $($sesion.Direccion) y esa dirección no está en la lista de redes seguras. Agrégala antes de seguir."
         }
     } elseif ($sesion.Tipo -ne 'Local' -and -not $MiDireccion) {
-        throw 'No se pudo saber desde qué dirección estás conectado. Repite con -MiDireccion y tu dirección.'
+        throw 'No se pudo saber desde qué dirección estás conectado. Escribe tu dirección (en PowerShell, con -MiDireccion).'
     }
     if ($MiDireccion -and -not (Test-EnRedes $MiDireccion $Redes)) { throw "$MiDireccion no está en la lista de redes seguras." }
 }
@@ -288,6 +293,44 @@ function Read-AjustesIPBan([string]$Ruta) {
 
 # ---------- Consultas ----------
 
+function Get-AjustesActuales {
+    # Lo que está puesto ahora. Si no se puede leer, lo de fábrica: observar, 60 minutos y 5 intentos.
+    $actual = [pscustomobject]@{ Observando = $true; Minutos = 60; Intentos = 5 }
+    try {
+        $a = Read-AjustesIPBan (Get-Rutas).Ajustes
+        $d = $a['BanTime'] -split ':'
+        $minutos = 1440 * [int]$d[0] + 60 * [int]$d[1] + [int]$d[2]
+        $intentos = [int]$a['FailedLoginAttemptsBeforeBan']
+        if ($minutos -ge 1 -and $intentos -ge 3) { $actual.Minutos = $minutos; $actual.Intentos = $intentos }
+        $actual.Observando = $a['WhitelistRegex'] -eq $script:RegexObservar
+    } catch { }
+    $actual
+}
+
+function Get-PanelIDS {
+    # Todo lo que enseña el panel, menos los bloqueos y el registro, que los lee él mismo.
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    $r = Get-Rutas
+    $estado = Get-EstadoIDS
+    if (-not $estado.Version) { throw 'Beiton IDS no está instalado en este equipo.' }
+    $ajustes = Get-AjustesActuales
+    [pscustomobject]@{
+        Modo       = $estado.Modo
+        Observando = $ajustes.Observando
+        Corriendo  = [bool]($estado.Servicio -and $estado.Servicio.Estado -eq 'Running')
+        MemoriaMB  = $(if ($estado.Servicio) { $estado.Servicio.MemoriaMB })
+        Version    = $estado.Version
+        VersionIDS = $script:VersionIDS
+        Problemas  = [string[]]@($estado.Problemas)
+        Minutos    = $ajustes.Minutos
+        Intentos   = $ajustes.Intentos
+        Redes      = $(if (Test-Path -LiteralPath $r.Redes) { [IO.File]::ReadAllText($r.Redes) })
+        Sesion     = (Get-SisMiSesion).Tipo
+        Motor      = $r.Motor
+        BaseDatos  = $r.BaseDatos
+    }
+}
+
 function Get-ReglasPropias { Get-SisReglas | Where-Object { $_.Nombre -like "$script:Prefijo*" -and $_.Grupo -eq $script:GrupoIPBan } }
 
 function Read-Estado {
@@ -321,10 +364,10 @@ function Get-EstadoIDS {
             $modo = 'Bloqueo activo'
             try {
                 if ($ajustes['WhitelistRegex'] -cne (Get-RegexRedes (Read-RedesSeguras $r.Redes))) {
-                    $problemas += 'La lista de redes seguras cambió y no se ha aplicado. Corre activar.ps1 otra vez.'
+                    $problemas += 'La lista de redes seguras cambió y no se ha aplicado. Guárdala otra vez desde el panel.'
                 }
             } catch { $problemas += $_.Exception.Message }
-        } elseif ($ajustes.Count) { $problemas += 'PELIGRO: no hay redes seguras en la configuración. Corre quitar-bloqueos.ps1.' }
+        } elseif ($ajustes.Count) { $problemas += 'PELIGRO: no hay redes seguras en la configuración. Quita todos los bloqueos.' }
         if ($ajustes.Count) {
             if ($ajustes['UseDefaultBannedIPAddressHandler'] -ne 'false') { $problemas += 'IPBan está mandando los bloqueos a ipban.com.' }
             if ($ajustes['FirewallRulePrefix'] -cne $script:Prefijo) { $problemas += 'IPBan no usa el prefijo de reglas de Beiton IDS.' }
@@ -355,6 +398,41 @@ function Get-EstadoIDS {
 }
 
 # ---------- Acciones ----------
+
+function Assert-PanelCerrado {
+    # Windows no deja cambiar ni borrar un programa abierto.
+    foreach ($programa in (Get-Rutas).Panel, (Get-Rutas).Quitar) {
+        if (-not (Test-Path -LiteralPath $programa)) { continue }
+        try { [IO.File]::Open($programa, 'Open', 'ReadWrite', 'None').Dispose() } catch { throw 'El panel de Beiton IDS está abierto. Ciérralo y repite.' }
+    }
+}
+
+function Copy-Programas([string]$Paquete) {
+    # Herramientas, panel y el programa que quita. Es lo único que cambia al actualizar.
+    $r = Get-Rutas
+    Get-ChildItem -LiteralPath $Paquete -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.json', '.md' } |
+        Copy-Item -Destination $r.Herramientas -Force
+    foreach ($programa in $r.Panel, $r.Quitar) {
+        $origen = Join-Path $Paquete (Split-Path $programa -Leaf)
+        if (-not (Test-Path -LiteralPath $origen)) { continue }
+        Copy-Item -LiteralPath $origen -Destination $programa -Force
+        # Windows lo abre antes de pedir el permiso de administrador: si no lo puede leer, ni lo pide.
+        Grant-SisLectura $programa
+        if ($programa -eq $r.Quitar) { Set-SisPrograma $script:Nombre $script:VersionIDS $programa } else { Set-SisAcceso $programa }
+    }
+}
+
+function Update-IDS([string]$Paquete) {
+    # Pone los programas nuevos. No toca el servicio, los bloqueos, los ajustes ni las redes seguras.
+    if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
+    $estado = Read-Estado
+    if (-not $estado) { throw 'Beiton IDS no está instalado.' }
+    $fijo = [IO.File]::ReadAllText((Join-Path $Paquete 'ipban.json')) | ConvertFrom-Json
+    if ($estado.version -ne $fijo.version) { throw "Este instalador trae IPBan $($fijo.version) y el equipo tiene $($estado.version). Todavía no sabe cambiar de versión." }
+    Assert-PanelCerrado
+    Protect-SisCarpeta (Get-Rutas).Base
+    Copy-Programas $Paquete
+}
 
 function Assert-PuedeInstalar {
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
@@ -398,14 +476,7 @@ function Install-IDS {
         Write-TextoSeguro $r.Estado ($estado | ConvertTo-Json)
         [void](New-Item -ItemType Directory -Path $r.Motor, $r.Herramientas)
         Copy-Item -LiteralPath $Redes -Destination $r.Redes
-        Get-ChildItem -LiteralPath $Paquete -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.json', '.md' } |
-            Copy-Item -Destination $r.Herramientas
-        $quitar = Join-Path $Paquete (Split-Path $r.Quitar -Leaf)
-        if (Test-Path -LiteralPath $quitar) {
-            # Desde aquí ya se puede quitar en «Aplicaciones», aunque lo que sigue se interrumpa.
-            Copy-Item -LiteralPath $quitar -Destination $r.Quitar
-            Set-SisPrograma $script:Nombre $script:VersionIDS $r.Quitar
-        }
+        Copy-Programas $Paquete          # desde aquí ya se puede quitar en «Aplicaciones», aunque lo que sigue se interrumpa
 
         Expand-Archive -LiteralPath $Zip -DestinationPath $r.Motor
         foreach ($archivo in $r.Ejecutable, $r.Config) { if (-not (Test-Path -LiteralPath $archivo)) { throw "El archivo de IPBan no trae $(Split-Path $archivo -Leaf)." } }
@@ -440,6 +511,45 @@ function Enable-Bloqueo {
     Write-TextoSeguro $r.Ajustes (New-AjustesIPBan (Get-RegexRedes $lista) $MinutosBloqueo $Intentos)
 }
 
+function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$MinutosBloqueo, [int]$Intentos, [string]$MiDireccion) {
+    # Lo que guarda el panel. Primero se revisa todo; si algo está mal no cambia nada.
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
+    if ($MinutosBloqueo -lt 1 -or $MinutosBloqueo -gt 43200) { throw 'El bloqueo dura de 1 a 43200 minutos (30 días).' }
+    if ($Intentos -lt 3 -or $Intentos -gt 50) { throw 'Los intentos van de 3 a 50.' }
+    $lista = ConvertFrom-ListaRedes $TextoRedes
+    Assert-RedesCubren $lista $MiDireccion
+    if ($Bloquear) {
+        $servicio = Get-SisServicio $script:Nombre
+        if (-not $servicio -or $servicio.Estado -ne 'Running') { throw 'El servicio está apagado. Enciéndelo en Inicio antes de activar el bloqueo.' }
+    }
+    $r = Get-Rutas
+    Write-TextoSeguro $r.Redes $TextoRedes
+    Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $(if ($Bloquear) { Get-RegexRedes $lista } else { $script:RegexObservar }) $MinutosBloqueo $Intentos)
+}
+
+function Unblock-Direcciones([string[]]$Direcciones) {
+    # Se le pide a IPBan, para que también la quite de su lista; si solo se borrara del firewall, la volvería a poner.
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    $servicio = Get-SisServicio $script:Nombre
+    if (-not $servicio -or $servicio.Estado -ne 'Running') { throw 'El servicio está apagado. Usa «Quitar todos los bloqueos».' }
+    $limpias = @(foreach ($d in $Direcciones) {
+        $ip = $null
+        if (-not [Net.IPAddress]::TryParse($d, [ref]$ip)) { throw "'$d' no es una dirección." }
+        $ip.ToString()
+    })
+    if (-not $limpias.Count) { throw 'No hay direcciones para desbloquear.' }
+    $archivo = Join-Path (Get-Rutas).Motor 'unban.txt'
+    if (-not (Wait-Condicion { -not (Test-Path -LiteralPath $archivo) })) { throw 'IPBan no ha atendido el desbloqueo anterior. Revisa el servicio.' }
+    Write-TextoSeguro $archivo (($limpias -join "`r`n") + "`r`n")
+    $libres = Wait-Condicion {
+        if (Test-Path -LiteralPath $archivo) { return $false }
+        $puestas = @(Get-ReglasPropias | Where-Object { $_.Accion -eq 'Block' } | ForEach-Object { $_.Direcciones } | ForEach-Object { ($_ -split '/')[0] })
+        -not @($limpias | Where-Object { $puestas -contains $_ }).Count
+    }
+    if (-not $libres) { throw "Se pidió el desbloqueo, pero después de $script:EsperaMaxima segundos el firewall todavía tiene alguna dirección." }
+}
+
 function Invoke-Paso([string]$Que, [scriptblock]$Paso, [Collections.ArrayList]$Fallas) {
     # En una emergencia un paso que falla no detiene los demás.
     try { [void](& $Paso) } catch { [void]$Fallas.Add("${Que}: $($_.Exception.Message)") }
@@ -455,6 +565,7 @@ function Clear-Bloqueos {
     # Funciona sin red. El orden importa: primero se detiene el servicio para que no vuelva a crear las reglas.
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     $r = Get-Rutas
+    $ajustes = Get-AjustesActuales
     $fallas = New-Object Collections.ArrayList
     if (Get-SisServicio $script:Nombre) {
         Invoke-Paso 'Desactivar el servicio' { Set-SisInicioServicio $script:Nombre 'disabled' } $fallas
@@ -462,7 +573,7 @@ function Clear-Bloqueos {
     }
     Invoke-Paso 'Quitar las reglas' { Remove-ReglasPropias } $fallas
     if (Test-Path -LiteralPath $r.Motor) {
-        Invoke-Paso 'Volver a observación' { Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $script:RegexObservar 60 5) } $fallas
+        Invoke-Paso 'Volver a observación' { Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $script:RegexObservar $ajustes.Minutos $ajustes.Intentos) } $fallas
         # Sin esto, IPBan volvería a poner los bloqueos vigentes al arrancar.
         Invoke-Paso 'Borrar la lista de bloqueos' {
             foreach ($cola in '', '-wal', '-shm') { $a = $r.BaseDatos + $cola; if (Test-Path -LiteralPath $a) { Remove-Item -LiteralPath $a -Force } }
@@ -476,13 +587,15 @@ function Clear-Bloqueos {
 function Resume-Observacion {
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
-    Write-TextoSeguro (Get-Rutas).Ajustes (New-AjustesIPBan $script:RegexObservar 60 5)
+    $ajustes = Get-AjustesActuales
+    Write-TextoSeguro (Get-Rutas).Ajustes (New-AjustesIPBan $script:RegexObservar $ajustes.Minutos $ajustes.Intentos)
     Set-SisInicioServicio $script:Nombre 'delayed-auto'
     Start-SisServicio $script:Nombre $script:EsperaMaxima
 }
 
 function Uninstall-IDS {
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
+    Assert-PanelCerrado
     $r = Get-Rutas
     $estado = $null
     $fallas = New-Object Collections.ArrayList
@@ -511,6 +624,9 @@ function Uninstall-IDS {
         elseif ($fallas.Count) { [void]$fallas.Add("Se conservó $($r.Base) para poder quitarlo otra vez.") }
         else { Invoke-Paso 'Borrar la carpeta' { Remove-Item -LiteralPath $r.Base -Recurse -Force } $fallas }
     }
-    if (-not $fallas.Count) { Invoke-Paso 'Quitar de Aplicaciones' { Remove-SisPrograma $script:Nombre } $fallas }
+    if (-not $fallas.Count) {
+        Invoke-Paso 'Quitar del menú Inicio' { Remove-SisAcceso } $fallas
+        Invoke-Paso 'Quitar de Aplicaciones' { Remove-SisPrograma $script:Nombre } $fallas
+    }
     if ($fallas.Count) { throw ("No se quitó todo:`n  " + ($fallas -join "`n  ")) }
 }

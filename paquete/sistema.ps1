@@ -135,5 +135,21 @@ function Remove-SisPrograma([string]$Nombre) {
 }
 
 function Protect-SisCarpeta([string]$Ruta) {
-    [void](Invoke-SisPrograma 'icacls.exe' @($Ruta, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'))
+    [void](Invoke-SisPrograma 'icacls.exe' @($Ruta, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(RX)'))
+    # Los usuarios solo pasan por la carpeta; lo de adentro no lo pueden leer, salvo lo que abra Grant-SisLectura.
 }
+
+function Grant-SisLectura([string]$Archivo) { [void](Invoke-SisPrograma 'icacls.exe' @($Archivo, '/grant:r', '*S-1-5-32-545:(RX)')) }
+
+function Get-SisRutaAcceso { Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Beiton IDS.lnk' }
+
+function Set-SisAcceso([string]$Programa) {
+    # El acceso del menú Inicio, para todos los usuarios.
+    $acceso = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-SisRutaAcceso))
+    $acceso.TargetPath = $Programa
+    $acceso.WorkingDirectory = Split-Path $Programa
+    $acceso.Description = 'Ver y soltar bloqueos, redes seguras y ajustes'
+    $acceso.Save()
+}
+
+function Remove-SisAcceso { $ruta = Get-SisRutaAcceso; if (Test-Path -LiteralPath $ruta) { Remove-Item -LiteralPath $ruta -Force -ErrorAction Stop } }
