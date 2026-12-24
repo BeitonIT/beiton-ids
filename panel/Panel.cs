@@ -1,6 +1,6 @@
 // Panel de Beiton IDS. Se abre a mano, como administrador, y solo en el propio equipo: no escucha en ningún puerto.
 // Lee con Lector.cs. Todo lo que cambia algo lo hacen las funciones de nucleo.ps1, que lleva dentro.
-// Con «icono» como argumento es solo el icono junto al reloj (Icono.cs).
+// Con «icono» como argumento es solo el icono junto al reloj (Icono.cs). Con «soltar», sin ventana, quita el bloqueo que nadie confirmó: lo llama una tarea de Windows.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -30,6 +30,7 @@ static class Programa
     static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "icono") return Icono.Correr();
+        if (args.Length == 1 && args[0] == "soltar") return Soltar();
         bool primero;
         using (new Mutex(true, "BeitonIDS-panel" + (args.Length > 0 ? Guid.NewGuid().ToString() : ""), out primero))
         {
@@ -42,6 +43,13 @@ static class Programa
                 return panel.Falla ? 1 : 0;
             }
         }
+    }
+
+    static int Soltar()
+    {
+        using (var motor = new Motor())
+            try { motor.Correr("Invoke-Soltar", null).GetAwaiter().GetResult(); return 0; }
+            catch (Exception) { return 1; }     // la tarea lo intenta otra vez en 5 minutos
     }
 
     static void TraerAlFrente()
@@ -229,6 +237,7 @@ sealed class Panel : Window
 
     List<Suceso> sucesos = new List<Suceso>();
     DateTime visto = DateTime.MinValue, ultimoAviso = DateTime.MinValue;
+    DateTime? porConfirmar;
     string motorCarpeta, baseDatos, version = "";
     bool observando = true, corriendo, ocupado, cambiandoCampos, redesTocadas, ajustesTocados, serviciosTocados, cerrarSinPreguntar, conFalla;
     TaskCompletionSource<bool> respuesta;
@@ -290,7 +299,13 @@ sealed class Panel : Window
 
     void Conectar()
     {
-        reloj.Tick += async delegate { if (!ocupado) await LeerDatos(); };
+        reloj.Tick += async delegate
+        {
+            if (ocupado) return;
+            // Ya se cumplió el plazo: se vuelve a leer hasta ver que se quitó solo.
+            if (porConfirmar != null && DateTime.Now > porConfirmar.Value.AddSeconds(20) && !conFalla) await Hacer("", null, null, null);
+            else await LeerDatos();
+        };
         actualizar.Click += async delegate { await Hacer("Leyendo…", null, null, null); };
         encender.Click += async delegate { await Hacer("Encendiendo…", "Resume-Observacion", null, "El servicio está observando: no bloquea a nadie."); };
         emergencia.Click += async delegate
@@ -307,6 +322,7 @@ sealed class Panel : Window
             if (await Confirmar("¿Desbloquear " + cuales + "?", "Si vuelve a fallar se bloquea otra vez. Para que nunca se bloquee, agrégala en Redes seguras.", "Desbloquear"))
                 await Hacer("Desbloqueando… puede tardar medio minuto.", "Unblock-Direcciones", new Dictionary<string, object> { { "Direcciones", elegidas } }, "Desbloqueado: " + cuales + ".");
         };
+        El<Button>("confirmar").Click += async delegate { await Hacer("Confirmando…", "Confirm-Bloqueo", null, "Confirmado: el bloqueo se queda activo."); };
         vistos.Click += async delegate { await Hacer("Guardando…", "Set-AvisosVistos", new Dictionary<string, object> { { "Hasta", ultimoAviso } }, "Avisos vistos."); };
         buscar.TextChanged += delegate { Texto("pistaBuscar").Ver(buscar.Text.Length == 0); PintarRegistro(); };
         redes.TextChanged += delegate { if (!cambiandoCampos) redesTocadas = true; };
@@ -321,7 +337,7 @@ sealed class Panel : Window
         guardarAjustes.Click += async delegate
         {
             bool bloquea = bloquear.IsChecked == true;
-            if (bloquea && observando && !await Confirmar("¿Empezar a bloquear?", "Estas redes nunca se bloquean:\n\n" + redes.Text.Trim() + "\n\nRevisa que estén todas las direcciones desde donde se administra este equipo.", "Empezar a bloquear")) return;
+            if (bloquea && observando && !await Confirmar("¿Empezar a bloquear?", "Estas redes nunca se bloquean:\n\n" + redes.Text.Trim() + "\n\nRevisa que estén todas las direcciones desde donde se administra este equipo.\n\nDespués tienes 10 minutos para confirmar que puedes entrar. Si nadie confirma, el bloqueo se quita solo.", "Empezar a bloquear")) return;
             await Guardar(bloquea, bloquea ? "Guardado. El bloqueo está activo en unos 15 segundos." : "Guardado. Solo observa: no bloquea a nadie.");
         };
         guardarServicios.Click += async delegate { await Guardar(!observando, "Servicios guardados."); };
@@ -460,6 +476,11 @@ sealed class Panel : Window
             "Bloquea durante " + Duracion(m) + " a quien falle " + veces + " veces" + (hf == 0 ? "." : hf < 0 ? ", y para siempre a quien insista." : ", y " + Duracion(60 * hf) + " a quien insista.");
         Texto("version").Text = "Versión " + version + "\nIPBan " + Dato(e, "Version") + (corriendo ? " · " + Dato(e, "MemoriaMB") + " MB" : "");
         encender.Ver(!corriendo);
+        DateTime limite;
+        porConfirmar = DateTime.TryParse(Dato(e, "PorConfirmar"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out limite) ? (DateTime?)limite : null;
+        El<Border>("cajaConfirmar").Ver(porConfirmar != null);
+        if (porConfirmar != null) Texto("textoConfirmar").Text = "Entra a este equipo desde otra ventana, como siempre. Si nadie confirma antes de las " + limite.ToString("HH:mm") + ", el bloqueo se quita solo.";
+        if (Si(e, "Soltado") && corriendo && observando) Texto("detalle").Text = "El bloqueo se quitó solo porque nadie confirmó a tiempo. Revisa las redes seguras y actívalo otra vez en Ajustes.";
 
         var lista = Lista(e, "Problemas");
         Texto("problemas").Text = string.Join("\n", lista);
@@ -675,6 +696,8 @@ sealed class Panel : Window
     {
         try
         {
+            Comprobar(El<Border>("cajaConfirmar").IsVisible && porConfirmar > DateTime.Now.AddMinutes(8) && porConfirmar < DateTime.Now.AddMinutes(11), "por confirmar: " + porConfirmar); Foto("0-confirmar");
+            await Pulsar(El<Button>("confirmar")); Comprobar(!El<Border>("cajaConfirmar").IsVisible && !observando, "confirmar");
             Foto("1-inicio");
             Comprobar(Texto("modo").Text == "Bloqueo activo" && Texto("cifra1").Text == "2" && !El<Border>("cajaProblemas").IsVisible, "inicio: " + Texto("modo").Text + " " + Texto("cifra1").Text + " " + Texto("problemas").Text);
             Comprobar(Texto("cifra2").Text == "3" && Texto("cifra3").Text == "2" && Texto("detalle").Text == "Bloquea durante 1 hora a quien falle 5 veces, y 24 horas a quien insista.", "cifras: " + Texto("cifra2").Text + " " + Texto("cifra3").Text + " " + Texto("detalle").Text);
@@ -706,10 +729,10 @@ sealed class Panel : Window
             redes.Text = buenas + "\r\n2a00:1450::/32  # sucursal"; await Pulsar(guardarRedes);
             Comprobar(!redesTocadas && redes.Text.Contains("sucursal"), "guardar redes");
 
-            Ir("Servicios"); Comprobar(servicios.Count == 3 && !serviciosTocados, "lista de servicios: " + servicios.Count);
+            Ir("Servicios"); Comprobar(servicios.Count == 6 && !serviciosTocados, "lista de servicios: " + servicios.Count);
             servicios.First(s => s.Clave == "RDP").Poner(true, 3); servicios.First(s => s.Clave == "MySQL").Poner(false, 0);
             Comprobar(serviciosTocados, "servicios tocados"); Foto("11-servicios"); await Pulsar(guardarServicios);
-            Comprobar(!serviciosTocados && corriendo && string.Join(",", servicios.Select(s => s.Texto)) == "RDP|True|3,MSSQL|True|0,MySQL|False|0", "guardar servicios: " + string.Join(",", servicios.Select(s => s.Texto)));
+            Comprobar(!serviciosTocados && corriendo && string.Join(",", servicios.Select(s => s.Texto)) == "RDP|True|3,ActiveDirectory|True|0,FTP|True|0,FileMaker|True|0,MSSQL|True|0,MySQL|False|0", "guardar servicios: " + string.Join(",", servicios.Select(s => s.Texto)));
 
             Ir("Ajustes"); Comprobar(fuerte.IsChecked == true && horasFuerte.Valor == 24 && otraVez.IsChecked == true, "de fábrica");
             siempre.IsChecked = true; primerFallo.IsChecked = true; await Pulsar(guardarAjustes); Foto("12-siempre");
@@ -732,10 +755,10 @@ sealed class Panel : Window
             horas.Valor = 0; minutos.Valor = 0; await Pulsar(guardarAjustes); Comprobar(Texto("avisoTexto").Text.Contains("de 1 a 43200"), "bloqueo de cero minutos");
             horas.Valor = 2; minutos.Valor = 30; observar.IsChecked = true; await Pulsar(guardarAjustes);
             Comprobar(observando && Texto("modo").Text == "Observando" && intentos.Valor == 7, "volver a observar");
-            bloquear.IsChecked = true; await Pulsar(guardarAjustes); Comprobar(!observando, "volver a bloquear");
+            bloquear.IsChecked = true; await Pulsar(guardarAjustes); Comprobar(!observando && El<Border>("cajaConfirmar").IsVisible, "volver a bloquear");
 
             Ir("Inicio"); await Pulsar(emergencia); Foto("8-apagado");
-            Comprobar(!corriendo && Texto("cifra1").Text == "0" && encender.IsVisible && El<Border>("cajaProblemas").IsVisible && intentos.Valor == 7, "quitar todo");
+            Comprobar(!El<Border>("cajaConfirmar").IsVisible && !corriendo && Texto("cifra1").Text == "0" && encender.IsVisible && El<Border>("cajaProblemas").IsVisible && intentos.Valor == 7, "quitar todo");
             Ir("Bloqueos"); Foto("9-sin-bloqueos");
             Ir("Inicio"); await Pulsar(encender); Comprobar(corriendo && observando && intentos.Valor == 7, "encender"); Foto("10-observando");
         }

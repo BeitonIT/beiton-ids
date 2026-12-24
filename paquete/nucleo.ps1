@@ -1,12 +1,16 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
-$script:VersionIDS = '0.5.3'
+$script:VersionIDS = '0.6.0'
 $script:Icono = 'Beiton IDS - icono'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'
 $script:GrupoIPBan = 'IPBan'            # IPBan pone este grupo a todas las reglas que crea
 $script:AuditoriaInicio = '{0CCE9215-69AE-11D9-BED3-505054503030}'   # subcategoría "Inicio de sesión" (evento 4625)
+$script:AuditoriaKerberos = '{0CCE9242-69AE-11D9-BED3-505054503030}' # subcategoría "Servicio de autenticación Kerberos" (evento 4771); solo en controladores de dominio
+$script:ReglaSalida = 'Beiton IDS - sin salida a internet'
+$script:Relevo = 'Beiton IDS - soltar si nadie confirma'
+$script:MinutosConfirmar = 10
 $script:RegexObservar = '.'             # todo cuenta como red segura: se registra y nunca se bloquea
 if (-not $script:RutaBase) { $script:RutaBase = Join-Path $env:ProgramFiles 'BeitonIDS' }
 if ($null -eq $script:EsperaMaxima) { $script:EsperaMaxima = 60 }
@@ -22,6 +26,8 @@ function Get-Rutas {
         Panel        = Join-Path $script:RutaBase 'Beiton-IDS.exe'
         Avisos       = Join-Path $script:RutaBase 'avisos-vistos.txt'
         Estado       = Join-Path $script:RutaBase 'estado.json'
+        PorConfirmar = Join-Path $script:RutaBase 'por-confirmar.txt'
+        Soltado      = Join-Path $script:RutaBase 'soltado.txt'
         Ejecutable   = Join-Path $motor 'DigitalRuby.IPBan.exe'
         Config       = Join-Path $motor 'ipban.config'
         ConfigFabrica = Join-Path $script:RutaBase 'ipban-fabrica.config'
@@ -312,10 +318,56 @@ function Assert-Ajustes([int]$MinutosBloqueo, [int]$Intentos, [int]$HorasFuerte)
 # IPBan los trae en ipban.config. Se apagan quitando su parte de ese archivo, y se guarda el original para volver a ponerla.
 
 $script:Servicios = [ordered]@{
-    RDP = 'Escritorio remoto e inicios de sesión de Windows'; MSSQL = 'SQL Server'; RRAS = 'VPN de Windows (RRAS)'; RDWeb = 'Acceso web a Escritorio remoto (RD Web)'
+    RDP = 'Escritorio remoto e inicios de sesión de Windows'; ActiveDirectory = 'Active Directory (controlador de dominio)'; FTP = 'FTP de Windows (IIS)'; FileMaker = 'FileMaker Server'; MSSQL = 'SQL Server'; RRAS = 'VPN de Windows (RRAS)'; RDWeb = 'Acceso web a Escritorio remoto (RD Web)'
     MSExchange = 'Correo Exchange'; SmarterMail = 'Correo SmarterMail'; MailEnable = 'Correo MailEnable'; MySQL = 'MySQL y MariaDB'; PostgreSQL = 'PostgreSQL'
     phpMyAdmin = 'phpMyAdmin'; Apache = 'Sitio web en Apache'; SSH = 'SSH'; VNC = 'VNC'; SVN = 'Subversion (SVN)'
 }
+
+# Lo que IPBan no trae, en su mismo formato. Todas usan ipaddress_exact: con ipaddress, IPBan buscaría en el DNS lo que escriba un atacante.
+$script:MarcaReglas = 'Beiton IDS: reglas propias 1'
+$script:ReglasPropias = @'
+<reglas>
+  <LogFiles>
+    <!-- FTP de IIS, con las columnas de fábrica. Solo contraseña equivocada (1326); el usuario viene en otro renglón. -->
+    <LogFile>
+      <Id>BeitonIDS_FTP</Id>
+      <Source>FTP</Source>
+      <PathAndMask>C:/inetpub/logs/LogFiles/FTPSVC*/*.log</PathAndMask>
+      <FailedLoginRegex><![CDATA[^(?<timestamp_utc>\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d)\s(?<ipaddress_exact>[^\s]+)\s(?<username>[^\s]+)\s[^\s]+\s\d+\sPASS\s[^\s]+\s(?<log>530\s1326)\s]]></FailedLoginRegex>
+      <PlatformRegex>Windows</PlatformRegex>
+      <PingInterval>10000</PingInterval>
+      <MaxFileSize>0</MaxFileSize>
+      <FailedLoginThreshold>0</FailedLoginThreshold>
+    </LogFile>
+    <!-- Aviso 661 de FileMaker Server. El nombre del cliente lo escribe quien ataca: vale la última dirección entre corchetes, y ningún texto puede traer comillas. -->
+    <LogFile>
+      <Id>BeitonIDS_FileMaker</Id>
+      <Source>FileMaker</Source>
+      <PathAndMask>C:/Program Files/FileMaker/FileMaker Server/Logs/Event.log</PathAndMask>
+      <FailedLoginRegex><![CDATA[^(?<timestamp>\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d)[^\t\n]*\t[^\t\n]+\t661\t[^\t\n]*\t[^"\n]*Client\s"[^"\n]*\[(?<ipaddress_exact>[0-9a-f:.]+)\]"\s(?<log>authentication\sfailed)\son\sdatabase\s"[^"\n]*"\susing\s"(?<username>[^"\n]*?)\s*(?:\[[^\]"\n]*\])?"\.?$]]></FailedLoginRegex>
+      <PlatformRegex>Windows</PlatformRegex>
+      <PingInterval>10000</PingInterval>
+      <MaxFileSize>0</MaxFileSize>
+      <FailedLoginThreshold>0</FailedLoginThreshold>
+    </LogFile>
+  </LogFiles>
+  <Groups>
+    <!-- Contraseña equivocada en Kerberos. El 4776 (NTLM) no sirve: solo trae el nombre que dice tener el equipo, y se puede inventar. -->
+    <Group>
+      <Id>BeitonIDS_ActiveDirectory</Id>
+      <Source>ActiveDirectory</Source>
+      <Keywords>0x8010000000000000</Keywords>
+      <Path>Security</Path>
+      <FailedLoginThreshold>0</FailedLoginThreshold>
+      <Expressions>
+        <Expression><XPath>//EventID</XPath><Regex><![CDATA[^(?<log>4771)$]]></Regex></Expression>
+        <Expression><XPath>//Data[@Name='Status']</XPath><Regex><![CDATA[^0x18$]]></Regex></Expression>
+        <Expression><XPath>//Data[@Name='IpAddress']</XPath><Regex><![CDATA[^(?<ipaddress_exact>.+)$]]></Regex></Expression>
+      </Expressions>
+    </Group>
+  </Groups>
+</reglas>
+'@
 
 function Read-XmlIPBan([string]$Ruta) {
     $xml = New-Object Xml.XmlDocument
@@ -328,11 +380,36 @@ function Get-NodosServicio($Xml, [string]$Servicio) {
     , @($Xml.SelectNodes("/configuration/ExpressionsToBlock/Groups/Group[normalize-space(Source)='$Servicio'] | /configuration/LogFilesToParse/LogFiles/LogFile[normalize-space(Source)='$Servicio']"))
 }
 
-function Get-ServiciosIDS {
-    # Intentos 0 = los generales. Solo salen los que trae este IPBan.
+function Read-XmlFabrica {
+    # El de IPBan más las reglas propias. ipban-fabrica.config es siempre el original, sin tocar.
     $r = Get-Rutas
-    $actual = Read-XmlIPBan $r.Config
-    $fabrica = if (Test-Path -LiteralPath $r.ConfigFabrica) { Read-XmlIPBan $r.ConfigFabrica } else { $actual }
+    $xml = Read-XmlIPBan $(if (Test-Path -LiteralPath $r.ConfigFabrica) { $r.ConfigFabrica } else { $r.Config })
+    # De fábrica, IPBan VACÍA los registros que lee cuando pasan de 16 MB, y son del cliente (IIS, Exchange, Apache…). Cero es nunca.
+    foreach ($n in $xml.SelectNodes('/configuration/LogFilesToParse/LogFiles/LogFile/MaxFileSize')) { $n.InnerText = '0' }
+    $propias = New-Object Xml.XmlDocument
+    $propias.LoadXml($script:ReglasPropias)
+    foreach ($par in @('/configuration/LogFilesToParse/LogFiles', '/reglas/LogFiles/LogFile'), @('/configuration/ExpressionsToBlock/Groups', '/reglas/Groups/Group')) {
+        $lugar = $xml.SelectSingleNode($par[0])
+        if (-not $lugar) { throw "El archivo de IPBan no trae $($par[0])." }
+        foreach ($n in $propias.SelectNodes($par[1])) { [void]$lugar.AppendChild($xml.ImportNode($n, $true)) }
+    }
+    [void]$xml.DocumentElement.AppendChild($xml.CreateComment(" $script:MarcaReglas "))
+    $xml
+}
+
+function Test-ReglasPropias { [IO.File]::ReadAllText((Get-Rutas).Config).Contains($script:MarcaReglas) }
+
+function Write-ConfigIPBan($Lista) {
+    # Siempre con el servicio detenido.
+    $r = Get-Rutas
+    if (-not (Test-Path -LiteralPath $r.ConfigFabrica)) { Write-TextoSeguro $r.ConfigFabrica ([IO.File]::ReadAllText($r.Config)) }
+    Write-TextoSeguro $r.Config (New-ConfigServicios $Lista)
+}
+
+function Get-ServiciosIDS {
+    # Intentos 0 = los generales. Solo salen los que trae este IPBan y los propios.
+    $actual = Read-XmlIPBan (Get-Rutas).Config
+    $fabrica = Read-XmlFabrica
     foreach ($s in $script:Servicios.Keys) {
         if (-not (Get-NodosServicio $fabrica $s).Count) { continue }
         $nodos = Get-NodosServicio $actual $s
@@ -342,8 +419,8 @@ function Get-ServiciosIDS {
     }
 }
 
-function New-ConfigServicios([string]$Fabrica, $Lista) {
-    $xml = Read-XmlIPBan $Fabrica
+function New-ConfigServicios($Lista) {
+    $xml = Read-XmlFabrica
     foreach ($s in $Lista) {
         foreach ($nodo in (Get-NodosServicio $xml $s.Servicio)) {
             if (-not $s.Vigila) { [void]$nodo.ParentNode.RemoveChild($nodo); continue }
@@ -407,6 +484,8 @@ function Get-PanelIDS {
         Servicios  = [string[]]@(Get-ServiciosIDS | ForEach-Object { "$($_.Servicio)|$($_.Vigila)|$($_.Intentos)|$($_.Nombre)" })
         Redes      = $(if (Test-Path -LiteralPath $r.Redes) { [IO.File]::ReadAllText($r.Redes) })
         Sesion     = (Get-SisMiSesion).Tipo
+        PorConfirmar = $(if ($estado.PorConfirmar) { $estado.PorConfirmar.ToString('s') + 'Z' })
+        Soltado    = Test-Path -LiteralPath $r.Soltado
         AvisosVistos = $(if (Test-Path -LiteralPath $r.Avisos) { [IO.File]::ReadAllText($r.Avisos).Trim() })
         Motor      = $r.Motor
         BaseDatos  = $r.BaseDatos
@@ -476,6 +555,10 @@ function Get-EstadoIDS {
         if (-not ((Get-SisAuditoria $script:AuditoriaInicio) -band 2)) {
             $problemas += 'Windows no está registrando los inicios de sesión fallidos: no hay nada que detectar. Puede ser una directiva del dominio.'
         }
+        if ((Get-SisEsControlador) -and -not ((Get-SisAuditoria $script:AuditoriaKerberos) -band 2)) {
+            $problemas += 'Windows no está registrando las contraseñas equivocadas de Active Directory. Puede ser una directiva del dominio.'
+        }
+        if (-not (Test-SisReglaSalida $script:ReglaSalida)) { $problemas += 'Falta la regla que impide a IPBan salir a internet. Abre el instalador y presiona Actualizar.' }
         foreach ($perfil in Get-SisPerfilesFirewall) {
             if (-not $perfil.Activo) { $problemas += "El firewall está apagado en el perfil $($perfil.Nombre)." }
             if (-not $perfil.PermiteReglasLocales) { $problemas += "Una directiva ignora las reglas locales en el perfil $($perfil.Nombre): los bloqueos no sirven." }
@@ -492,11 +575,98 @@ function Get-EstadoIDS {
         Servicio   = $servicio
         Bloqueadas = @($reglas | Where-Object { $_.Accion -eq 'Block' } | ForEach-Object { $_.Direcciones } | Sort-Object -Unique)
         Reglas     = $reglas
+        PorConfirmar = Read-PorConfirmar
         Problemas  = $problemas
     }
 }
 
+# ---------- Confirmar el bloqueo ----------
+# Al empezar a bloquear, una tarea de Windows lo quita si nadie confirma que todavía se puede entrar. No depende del panel ni de la red.
+
+function Read-PorConfirmar {
+    # Hasta cuándo se espera, en UTC; nada si no hay nada por confirmar. Un archivo dañado cuenta como vencido.
+    $ruta = (Get-Rutas).PorConfirmar
+    if (-not (Test-Path -LiteralPath $ruta)) { return $null }
+    $fecha = [DateTime]::MinValue
+    [void][DateTime]::TryParseExact([IO.File]::ReadAllText($ruta).Trim(), 'yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal, AdjustToUniversal', [ref]$fecha)
+    $fecha
+}
+
+function Get-XmlRelevo([string]$Programa, [DateTime]$Hasta) {
+    # Se repite cada 5 minutos hasta que lo logre, y también al encender el equipo. Al terminar se borra sola.
+    @"
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Author>Beiton</Author><Description>Quita el bloqueo de Beiton IDS si nadie confirma que se puede seguir entrando.</Description></RegistrationInfo>
+  <Triggers>
+    <TimeTrigger><Repetition><Interval>PT5M</Interval></Repetition><StartBoundary>$($Hasta.AddSeconds(5).ToString('s'))Z</StartBoundary><Enabled>true</Enabled></TimeTrigger>
+    <BootTrigger><Enabled>true</Enabled><Delay>PT1M</Delay></BootTrigger>
+  </Triggers>
+  <Principals><Principal id="Sistema"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Sistema"><Exec><Command>$([Security.SecurityElement]::Escape($Programa))</Command><Arguments>soltar</Arguments></Exec></Actions>
+</Task>
+"@
+}
+
+function Start-Espera {
+    # Antes de empezar a bloquear: si la tarea no se puede crear, no se bloquea.
+    $r = Get-Rutas
+    $hasta = [DateTime]::UtcNow.AddMinutes($script:MinutosConfirmar)
+    try {
+        Write-TextoSeguro $r.PorConfirmar ($hasta.ToString('s') + 'Z')
+        Set-SisRelevo $script:Relevo (Get-XmlRelevo $r.Panel $hasta)
+    } catch { $motivo = $_.Exception.Message; Stop-Espera; throw "No se activó el bloqueo: no se pudo preparar la tarea que lo quita si nadie confirma. $motivo" }
+    if (Test-Path -LiteralPath $r.Soltado) { Remove-Item -LiteralPath $r.Soltado -Force }
+}
+
+function Stop-Espera {
+    # Sin el archivo ya no hay nada que soltar. Si la tarea no se deja quitar, se quita sola cuando le toque.
+    $ruta = (Get-Rutas).PorConfirmar
+    if (Test-Path -LiteralPath $ruta) { Remove-Item -LiteralPath $ruta -Force }
+    try { Remove-SisRelevo $script:Relevo } catch { Write-Verbose $_.Exception.Message }
+}
+
+function Confirm-Bloqueo {
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    if (-not (Read-PorConfirmar)) { throw 'No hay un bloqueo por confirmar. Si ya pasaron los 10 minutos, se quitó solo: actívalo otra vez.' }
+    Stop-Espera
+}
+
+function Invoke-Soltar {
+    # Lo corre la tarea de Windows, como SYSTEM. Si algo falla se conserva todo para intentarlo otra vez.
+    $hasta = Read-PorConfirmar
+    if (-not $hasta) { Remove-SisRelevo $script:Relevo; return }
+    if ([DateTime]::UtcNow -lt $hasta) { return }
+    $falla = $null
+    try { Clear-Bloqueos -SinTerminarEspera } catch { $falla = $_.Exception.Message }
+    # Aunque quede alguna regla, al volver a observar IPBan suelta lo que tenga.
+    Resume-Observacion -SinTerminarEspera
+    if ($falla) { throw $falla }
+    Write-TextoSeguro (Get-Rutas).Soltado ([DateTime]::UtcNow.ToString('s') + 'Z')
+    Stop-Espera
+}
+
 # ---------- Acciones ----------
+
+function Set-Complementos {
+    # Lo que va además de IPBan: que no salga a internet y, en un controlador de dominio, que Windows anote las contraseñas equivocadas.
+    $r = Get-Rutas
+    Set-SisReglaSalida $script:ReglaSalida $r.Ejecutable
+    if (-not (Get-SisEsControlador)) { return }
+    $estado = Read-Estado
+    if ($null -ne $estado.kerberosAntes) { return }
+    $antes = Get-SisAuditoria $script:AuditoriaKerberos
+    $estado | Add-Member -NotePropertyName kerberosAntes -NotePropertyValue $antes
+    $estado | Add-Member -NotePropertyName kerberosPuesta -NotePropertyValue ($antes -bor 2)
+    Write-TextoSeguro $r.Estado ($estado | ConvertTo-Json)
+    if (-not ($antes -band 2)) { Set-SisAuditoria $script:AuditoriaKerberos ($antes -bor 2) }
+}
 
 function Assert-PanelCerrado {
     # Windows no deja cambiar ni borrar un programa abierto.
@@ -549,7 +719,7 @@ function Copy-Programas([string]$Paquete) {
 }
 
 function Update-IDS([string]$Paquete) {
-    # Pone los programas nuevos. No toca el servicio, los bloqueos, los ajustes ni las redes seguras.
+    # Pone los programas nuevos. No toca los bloqueos, los ajustes ni las redes seguras. El servicio solo se reinicia si faltan las reglas propias.
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     $estado = Read-Estado
     if (-not $estado) { throw 'Beiton IDS no está instalado.' }
@@ -559,6 +729,18 @@ function Update-IDS([string]$Paquete) {
     try {
         Protect-SisCarpeta (Get-Rutas).Base
         Copy-Programas $Paquete
+        Set-Complementos
+        if (-not (Test-ReglasPropias)) {
+            # Los servicios se quedan como estaban; los nuevos empiezan vigilados.
+            $lista = @(Get-ServiciosIDS)
+            foreach ($s in $lista) { if ($script:ReglasPropias.Contains("<Source>$($s.Servicio)</Source>")) { $s.Vigila = $true } }
+            $servicio = Get-SisServicio $script:Nombre
+            $corriendo = [bool]($servicio -and $servicio.Estado -eq 'Running')
+            try {
+                if ($corriendo) { Stop-SisServicio $script:Nombre $script:EsperaMaxima }
+                Write-ConfigIPBan $lista
+            } finally { if ($corriendo) { Start-SisServicio $script:Nombre $script:EsperaMaxima } }
+        }
     } finally { Show-Icono }
 }
 
@@ -609,7 +791,9 @@ function Install-IDS {
         Expand-Archive -LiteralPath $Zip -DestinationPath $r.Motor
         foreach ($archivo in $r.Ejecutable, $r.Config) { if (-not (Test-Path -LiteralPath $archivo)) { throw "El archivo de IPBan no trae $(Split-Path $archivo -Leaf)." } }
         Copy-Item -LiteralPath (Join-Path $Paquete 'nlog.config') -Destination $r.Motor -Force
+        Write-ConfigIPBan @()
         Write-TextoSeguro $r.Ajustes (New-AjustesIPBan $script:RegexObservar 60 5 24 $false)
+        Set-Complementos      # antes de encender: así IPBan nunca sale a internet
 
         if ($auditoriaNueva -ne $auditoriaAntes) { Set-SisAuditoria $script:AuditoriaInicio $auditoriaNueva }
         New-SisServicio $script:Nombre $r.Ejecutable (Join-Path $r.Motor 'extraido')
@@ -637,6 +821,7 @@ function Enable-Bloqueo {
     $lista = Read-RedesSeguras $r.Redes
     Assert-RedesCubren $lista $MiDireccion
     if (-not $Confirmo) { throw ("Estas redes nunca se bloquearán:`n  " + ($lista.Texto -join "`n  ") + "`nSi están todas, repite con -Confirmo.") }
+    if ($actual.Observando) { Start-Espera }
     Write-TextoSeguro $r.Ajustes (New-AjustesIPBan (Get-RegexRedes $lista) $MinutosBloqueo $Intentos $actual.HorasFuerte $actual.AlPrimerFallo)
 }
 
@@ -657,20 +842,21 @@ function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$Minuto
     $cambian = @($pedidos | Where-Object { $antes[$_.Servicio] -ne "$($_.Vigila)|$(if ($_.Vigila) { $_.Intentos } else { 0 })" }).Count -gt 0
     $ajustes = New-AjustesIPBan $(if ($Bloquear) { Get-RegexRedes $lista } else { $script:RegexObservar }) $MinutosBloqueo $Intentos $HorasFuerte $AlPrimerFallo
 
+    if ($Bloquear -and (Get-AjustesActuales).Observando) { Start-Espera }
     if (-not $cambian) {
         Write-TextoSeguro $r.Redes $TextoRedes
         Write-TextoSeguro $r.Ajustes $ajustes
+        if (-not $Bloquear) { Stop-Espera }
         return
     }
     # ipban.config nunca se cambia con IPBan corriendo: si ve cambiar solo ese archivo, por un momento olvida los ajustes de este
     # paquete, y con ellos las redes seguras (docs/ipban-4.1.0.md). Los bloqueos siguen en el firewall mientras tanto.
-    if (-not (Test-Path -LiteralPath $r.ConfigFabrica)) { Write-TextoSeguro $r.ConfigFabrica ([IO.File]::ReadAllText($r.Config)) }
-    $config = New-ConfigServicios $r.ConfigFabrica $pedidos
     try {
         if ($corriendo) { Stop-SisServicio $script:Nombre $script:EsperaMaxima }
         Write-TextoSeguro $r.Redes $TextoRedes
         Write-TextoSeguro $r.Ajustes $ajustes
-        Write-TextoSeguro $r.Config $config
+        Write-ConfigIPBan $pedidos
+        if (-not $Bloquear) { Stop-Espera }
     } finally { if ($corriendo) { Start-SisServicio $script:Nombre $script:EsperaMaxima } }
 }
 
@@ -714,7 +900,7 @@ function Remove-ReglasPropias {
     if ($fallas) { throw ($fallas -join '; ') }
 }
 
-function Clear-Bloqueos {
+function Clear-Bloqueos([switch]$SinTerminarEspera) {
     # Funciona sin red. El orden importa: primero se detiene el servicio para que no vuelva a crear las reglas.
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     $r = Get-Rutas
@@ -734,14 +920,16 @@ function Clear-Bloqueos {
     }
     $quedan = @(Get-ReglasPropias)
     if ($quedan.Count) { [void]$fallas.Add("Quedaron $($quedan.Count) reglas: $($quedan.Nombre -join ', ')") }
+    if (-not $fallas.Count -and -not $SinTerminarEspera) { Stop-Espera }
     if ($fallas.Count) { throw ("No se completó todo:`n  " + ($fallas -join "`n  ")) }
 }
 
-function Resume-Observacion {
+function Resume-Observacion([switch]$SinTerminarEspera) {
     if (-not (Test-SisAdministrador)) { throw 'Abre PowerShell como administrador.' }
     if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
     $ajustes = Get-AjustesActuales
     Write-TextoSeguro (Get-Rutas).Ajustes (New-AjustesIPBan $script:RegexObservar $ajustes.Minutos $ajustes.Intentos $ajustes.HorasFuerte $ajustes.AlPrimerFallo)
+    if (-not $SinTerminarEspera) { Stop-Espera }
     Set-SisInicioServicio $script:Nombre 'delayed-auto'
     Start-SisServicio $script:Nombre $script:EsperaMaxima
 }
@@ -762,10 +950,17 @@ function Uninstall-IDS {
         Invoke-Paso 'Quitar el servicio' { Remove-SisServicio $script:Nombre } $fallas
     }
     Invoke-Paso 'Quitar las reglas' { Remove-ReglasPropias } $fallas
+    Invoke-Paso 'Quitar la regla de salida' { Remove-SisReglaSalida $script:ReglaSalida } $fallas
+    Invoke-Paso 'Quitar la tarea que suelta el bloqueo' { Remove-SisRelevo $script:Relevo } $fallas
     if ($estado -and $estado.auditoriaPuesta -ne $estado.auditoriaAntes) {
         # Solo si sigue como la dejamos: si alguien la cambió después, es suya.
         Invoke-Paso 'Regresar la auditoría' {
             if ((Get-SisAuditoria $script:AuditoriaInicio) -eq $estado.auditoriaPuesta) { Set-SisAuditoria $script:AuditoriaInicio $estado.auditoriaAntes }
+        } $fallas
+    }
+    if ($estado -and $null -ne $estado.kerberosAntes -and $estado.kerberosPuesta -ne $estado.kerberosAntes) {
+        Invoke-Paso 'Regresar la auditoría de Active Directory' {
+            if ((Get-SisAuditoria $script:AuditoriaKerberos) -eq $estado.kerberosPuesta) { Set-SisAuditoria $script:AuditoriaKerberos $estado.kerberosAntes }
         } $fallas
     }
     $quedanReglas = @(Get-ReglasPropias)

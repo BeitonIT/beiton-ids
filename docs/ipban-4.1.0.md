@@ -49,6 +49,24 @@ sumando todos los servicios. No hay opción para apagar un grupo ni para darle o
 
 No trae FTP, SMTP de Windows, FileMaker ni validación de credenciales de Active Directory (4776), que Cyberarms sí vigilaba.
 
+**Vacía los registros que lee.** De fábrica, `MaxFileSize` es 16 MB: al pasarlos, `LogFileScanner.Update` abre el archivo con `FileMode.Truncate`. Son los
+registros del cliente (IIS, Exchange, Apache, SmarterMail, MailEnable). Aquí va en 0, que es nunca.
+
+## Reglas propias
+
+| Servicio | De dónde sale | Qué cuenta |
+|---|---|---|
+| FTP de IIS | `C:\inetpub\logs\LogFiles\FTPSVC*`, con las columnas de fábrica | `PASS` con 530 y 1326. El usuario viene en otro renglón y no se muestra |
+| FileMaker Server | `Event.log` en su carpeta de fábrica | Aviso 661. Un archivo que se abre solo con una cuenta guardada también lo produce |
+| Active Directory | Evento 4771 de Seguridad, solo en controladores de dominio | Contraseña equivocada (0x18) |
+
+FTP y FileMaker se escribieron con renglones reales publicados; Active Directory, con la documentación de Microsoft. Ninguna se ha comprobado en un
+servidor. Si el registro está en otra carpeta o con otras columnas, no detectan nada.
+
+- **4776 no se usa:** no trae la dirección, solo el nombre que dice tener el equipo. Ese nombre se puede inventar para hacer bloquear a otro.
+- **SMTP de Windows, pendiente:** no se halló ningún registro real de un intento fallido de entrada. El único 535 publicado es de correo que **sale**, y ahí
+  la dirección es la del proveedor. Viene sin registro de fábrica. Hace falta capturar uno bueno y uno malo.
+
 ## Qué detecta en Windows
 
 - **Escritorio remoto** y otros inicios de sesión de Windows: eventos 4625, 4768 y 6273 del registro de Seguridad. Necesita que
@@ -80,13 +98,16 @@ auditoría:** los bloqueos se quedan hasta que alguien los borre. `desinstalar.p
 | A dónde | Qué manda | De fábrica | En este paquete |
 |---|---|---|---|
 | `api.ipban.com/IPSubmitBanned` | Dirección bloqueada, **nombre de usuario**, servicio, versión de Windows y hora | Encendida | Apagada |
-| `api.ipban.com/myip` | Nada, pero ve la dirección pública del servidor. Solo si el servidor tiene dirección privada; si falla, repite cada 15 s | Encendida | **No hay opción para apagarla**: `ExternalIPAddressUrl` está en la configuración, pero el código no la usa |
+| `api.ipban.com/myip` | Nada, pero ve la dirección pública del servidor. Solo si el servidor tiene dirección privada; si falla, repite cada 15 s | Encendida | Cortada con la regla de salida. No hay opción: `ExternalIPAddressUrl` está en la configuración, pero el código no la usa. Si falla, IPBan sigue igual |
 | `api.ipthreat.net` | Bloqueos | Apagada (pide llave) | Apagada |
 | `GetUrlUpdate` / `Start` / `Stop` / `Config` | Lo que se configure. `GetUrlUpdate` ejecuta lo que baja si se puso su SHA-256 | Apagadas | Apagadas |
 | `FirewallUriRules` | Baja listas de direcciones | Apagada | Apagada |
 | DNS del servidor | Su propio nombre, cada minuto, y los nombres que vengan en los eventos | Encendida | Encendida |
 
 No se actualiza solo.
+
+Además, una regla de salida del firewall bloquea todo lo que intente `DigitalRuby.IPBan.exe`. No lleva el prefijo `BeitonIDS_` porque IPBan administra
+las que lo llevan. Las consultas de nombres las hace Windows y siguen funcionando.
 
 ## Registro y base
 

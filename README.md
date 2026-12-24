@@ -1,7 +1,7 @@
 # Beiton IDS
 
 Detector de intrusos para servidores Windows: bloquea en el firewall las direcciones con muchos intentos fallidos de entrar por
-Escritorio remoto. Usa [IPBan](https://github.com/DigitalRuby/IPBan) como motor y trae un panel propio en cada equipo. **En pruebas:**
+Escritorio remoto, SQL Server, FTP de IIS, FileMaker Server, Active Directory y otros servicios. Usa [IPBan](https://github.com/DigitalRuby/IPBan) como motor y trae un panel propio en cada equipo. **En pruebas:**
 todavía no se ha comprobado en un servidor real.
 
 - `paquete/`: lo que se instala. Instrucciones en [`paquete/LEEME.md`](paquete/LEEME.md).
@@ -12,6 +12,10 @@ todavía no se ha comprobado en un servidor real.
   el icono junto al reloj.
 - `diseno/`: colores y controles que comparten el panel y el instalador (WPF, que ya viene en Windows).
 - `armar.ps1`: hace el instalador, un solo `.exe`.
+
+## Licencia
+
+[GPL v3](LICENSE). IPBan no es parte de este código y lleva su propia licencia (MIT): [`TERCEROS.md`](TERCEROS.md).
 
 ## Pruebas
 

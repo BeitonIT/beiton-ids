@@ -83,6 +83,7 @@ function New-InstaladorIDS {
         Copy-Item -LiteralPath $Paquete -Destination $contenido -Recurse
         # La licencia de IPBan pide que su aviso vaya con el programa.
         Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'TERCEROS.md') -Destination $contenido
+        Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'LICENSE') -Destination (Join-Path $contenido 'LICENSE.md')
         Copy-Item -LiteralPath $Zip -Destination (Join-Path $contenido 'IPBan-Windows-x64_4_1_0.zip')
         New-ProgramaIDS -Salida (Join-Path $contenido 'Beiton-IDS-Quitar.exe') -Titulo 'Quitar Beiton IDS' -Codigo $codigo -Recursos @{ 'paquete.zip' = "$soloQuitar.zip"; 'Ventana.xaml' = $ventana } -Version $Version -Simbolos 'QUITAR' -Prueba:$Prueba
         # En las pruebas de la ventana basta un archivo cualquiera: el panel tiene la suya.

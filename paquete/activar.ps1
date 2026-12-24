@@ -7,5 +7,6 @@ $ErrorActionPreference = 'Stop'
 try {
     Enable-Bloqueo -MinutosBloqueo $MinutosBloqueo -Intentos $Intentos -Confirmo:$Confirmo -MiDireccion $MiDireccion
     Write-Host "Bloqueo activo: $Intentos intentos fallidos, $MinutosBloqueo minutos. IPBan lo aplica en unos 15 segundos." -ForegroundColor Green
+    if (Read-PorConfirmar) { Write-Host 'Comprueba desde otra ventana que puedes entrar y corre confirmar.ps1. Si nadie confirma en 10 minutos, el bloqueo se quita solo.' -ForegroundColor Yellow }
     exit 0
 } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow; exit 1 }

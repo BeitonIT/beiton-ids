@@ -29,6 +29,24 @@ function Get-SisReglas {
 
 function Remove-SisRegla([string]$Id) { Remove-NetFirewallRule -PolicyStore PersistentStore -Name $Id -ErrorAction Stop }
 
+function Set-SisReglaSalida([string]$Nombre, [string]$Programa) {
+    # IPBan no necesita internet. Las consultas de nombres las hace Windows, no él, y siguen funcionando.
+    Remove-SisReglaSalida $Nombre
+    [void](New-NetFirewallRule -PolicyStore PersistentStore -DisplayName $Nombre -Group 'Beiton IDS' -Direction Outbound -Program $Programa -Action Block -Profile Any -Enabled True -ErrorAction Stop)
+}
+
+function Get-ReglaSalida([string]$Nombre) {
+    # Que no exista no es un error; cualquier otra cosa sí.
+    try { Get-NetFirewallRule -PolicyStore PersistentStore -DisplayName $Nombre -ErrorAction Stop | Where-Object { $_.Group -eq 'Beiton IDS' } }
+    catch { if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') { throw } }
+}
+
+function Test-SisReglaSalida([string]$Nombre) { [bool]@(Get-ReglaSalida $Nombre | Where-Object { "$($_.Enabled)" -eq 'True' }).Count }
+
+function Remove-SisReglaSalida([string]$Nombre) { Get-ReglaSalida $Nombre | Remove-NetFirewallRule -ErrorAction Stop }
+
+function Get-SisEsControlador { (Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 30 -ErrorAction Stop).ProductType -eq 2 }
+
 function Get-SisServicio([string]$Nombre) {
     $s = Get-CimInstance -ClassName Win32_Service -Filter "Name='$Nombre'" -OperationTimeoutSec 30 -ErrorAction Stop
     if (-not $s) { return $null }
@@ -163,6 +181,12 @@ function Grant-SisLectura([string]$Archivo) { [void](Invoke-SisPrograma 'icacls.
 function Get-SisRutaAcceso { Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Beiton IDS.lnk' }
 
 function Set-SisIcono([string]$Nombre, [string]$Xml) { [void](Register-ScheduledTask -TaskName $Nombre -Xml $Xml -Force -ErrorAction Stop) }
+
+function Set-SisRelevo([string]$Nombre, [string]$Xml) { [void](Register-ScheduledTask -TaskName $Nombre -Xml $Xml -Force -ErrorAction Stop) }
+
+function Remove-SisRelevo([string]$Nombre) {
+    if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
+}
 
 function Start-SisIcono([string]$Nombre) {
     # En la sesión de quien instala (4 = la que se indica). A los demás les sale al entrar.

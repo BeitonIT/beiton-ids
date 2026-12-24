@@ -4,7 +4,7 @@ function New-Falso {
         Admin = $true; Compilacion = 20348; Es64 = $true
         Perfiles = @('Domain', 'Private', 'Public' | ForEach-Object { [pscustomobject]@{ Nombre = $_; Activo = $true; PermiteReglasLocales = $true } })
         Reglas = New-Object Collections.ArrayList; SiguienteId = 1
-        Servicios = @{}; Programas = @{}; Acceso = $null; Icono = $null; IconoAbierto = $false; Legibles = @(); Auditoria = 1; CarpetasProtegidas = @()
+        Servicios = @{}; Programas = @{}; Acceso = $null; Icono = $null; IconoAbierto = $false; Legibles = @(); Auditoria = 1; Kerberos = 1; Controlador = $false; Salida = $null; Relevo = $null; CarpetasProtegidas = @()
         Propias = @('192.168.1.10', '2001:db8:10:20::5')
         Sesion = [pscustomobject]@{ Tipo = 'Remota'; Direccion = '198.51.100.7' }
         Seguridad = [pscustomobject]@{ EscritorioRemoto = $true; ExigeNLA = $false; Smb1 = $true; AdministradorActivo = $true }
@@ -50,8 +50,14 @@ function Set-SisPrograma([string]$Nombre, [string]$Version, [string]$Desinstalad
 function Remove-SisPrograma([string]$Nombre) { Invoke-Falso 'Remove-SisPrograma'; $script:F.Programas.Remove($Nombre) }
 function Get-SisSeguridad { $script:F.Seguridad }
 function Get-SisMiSesion { $script:F.Sesion }
-function Get-SisAuditoria([string]$Guid) { Invoke-Falso 'Get-SisAuditoria'; $script:F.Auditoria }
-function Set-SisAuditoria([string]$Guid, [int]$Valor) { Invoke-Falso 'Set-SisAuditoria'; $script:F.Auditoria = $Valor }
+function Get-SisAuditoria([string]$Guid) { Invoke-Falso 'Get-SisAuditoria'; if ($Guid -like '*9242*') { $script:F.Kerberos } else { $script:F.Auditoria } }
+function Set-SisAuditoria([string]$Guid, [int]$Valor) { Invoke-Falso 'Set-SisAuditoria'; if ($Guid -like '*9242*') { $script:F.Kerberos = $Valor } else { $script:F.Auditoria = $Valor } }
+function Get-SisEsControlador { $script:F.Controlador }
+function Set-SisReglaSalida([string]$Nombre, [string]$Programa) { Invoke-Falso 'Set-SisReglaSalida'; $script:F.Salida = $Programa }
+function Test-SisReglaSalida([string]$Nombre) { [bool]$script:F.Salida }
+function Remove-SisReglaSalida([string]$Nombre) { Invoke-Falso 'Remove-SisReglaSalida'; $script:F.Salida = $null }
+function Set-SisRelevo([string]$Nombre, [string]$Xml) { Invoke-Falso 'Set-SisRelevo'; $script:F.Relevo = $Xml }
+function Remove-SisRelevo([string]$Nombre) { Invoke-Falso 'Remove-SisRelevo'; $script:F.Relevo = $null }
 function Grant-SisLectura([string]$Archivo) { Invoke-Falso 'Grant-SisLectura'; $script:F.Legibles += $Archivo }
 function Set-SisIcono([string]$Nombre, [string]$Xml) { Invoke-Falso 'Set-SisIcono'; $script:F.Icono = $Xml }
 function Start-SisIcono([string]$Nombre) { Invoke-Falso 'Start-SisIcono'; if (-not $script:F.Icono) { throw 'no existe la tarea' }; $script:F.IconoAbierto = $true }

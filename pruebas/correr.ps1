@@ -58,7 +58,7 @@ function Prueba([string]$Titulo, [scriptblock]$Bloque) {
 $configIPBan = @'
 <?xml version="1.0"?>
 <configuration>
-  <LogFilesToParse><LogFiles><LogFile><Id>IPBanCustom_Windows</Id><Source>IPBanCustom</Source><FailedLoginThreshold>0</FailedLoginThreshold></LogFile></LogFiles></LogFilesToParse>
+  <LogFilesToParse><LogFiles><LogFile><Id>IPBanCustom_Windows</Id><Source>IPBanCustom</Source><MaxFileSize>16777216</MaxFileSize><FailedLoginThreshold>0</FailedLoginThreshold></LogFile></LogFiles></LogFilesToParse>
   <ExpressionsToBlock><Groups>
     <!-- comentario -->
     <Group><Id>RDP_AuditFailure</Id><Source>RDP</Source><FailedLoginThreshold>0</FailedLoginThreshold><Expressions><Expression><Regex><![CDATA[ ^(?<log>4625)$ ]]></Regex></Expression></Expressions></Group>
@@ -421,7 +421,7 @@ try {
         $r = Invoke-Ventana (New-InstaladorPrueba)
         Assert-Que ($r.Codigo -eq 0 -and $r.Texto -like 'Listo.*no bloquea a nadie*') "$($r.Codigo): $($r.Texto)"
         Assert-Que ((Read-Estado).version -eq '4.1.0') 'no instaló'
-        Assert-Que (Test-Path -LiteralPath (Join-Path (Get-Rutas).Herramientas 'TERCEROS.md')) 'falta el aviso de licencia'
+        foreach ($l in 'TERCEROS.md', 'LICENSE.md') { Assert-Que (Test-Path -LiteralPath (Join-Path (Get-Rutas).Herramientas $l)) "falta $l" }
         Assert-Que ([IO.File]::ReadAllText((Get-Rutas).Redes) -like '*192.168.1.0/24*198.51.100.7*') 'lista'
         [IO.File]::AppendAllText((Get-Rutas).Redes, "203.0.113.9 # nueva`n"); [IO.File]::WriteAllText((Get-Rutas).Panel, 'viejo')
         $r = Invoke-Ventana (Join-Path $temporal 'Instalar.exe')
@@ -488,13 +488,13 @@ try {
     Prueba 'servicios: apagar, intentos propios y regresar, siempre con IPBan detenido' {
         Install-Prueba; $r = Get-Rutas; Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false; $texto = { [IO.File]::ReadAllText($r.Config).Replace("`r", '') }; $fabrica = & $texto
         $lee = { (Get-ServiciosIDS | ForEach-Object { "$($_.Servicio)|$($_.Vigila)|$($_.Intentos)" }) -join ',' }
-        Assert-Que ((& $lee) -eq 'RDP|True|0,MSSQL|True|0,MySQL|True|0') (& $lee)
+        Assert-Que ((& $lee) -eq 'RDP|True|0,ActiveDirectory|True|0,FTP|True|0,FileMaker|True|0,MSSQL|True|0,MySQL|True|0') (& $lee)
         Send-Intentos '9.9.9.9'; Invoke-CicloFalso
         $script:F.Llamadas.Clear(); Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|True|0', 'MSSQL|True|0', 'MySQL|True|0')
-        Assert-Que (-not ($script:F.Llamadas -match 'Servicio') -and -not (Test-Path $r.ConfigFabrica)) 'reinició sin cambios'
+        Assert-Que (-not ($script:F.Llamadas -match 'Servicio')) 'reinició sin cambios'
         Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|True|3', 'MSSQL|True|0', 'MySQL|False|0')
         Assert-Que ((($script:F.Llamadas -match 'S.*-SisServicio') -join ',') -eq 'Stop-SisServicio,Start-SisServicio') "$($script:F.Llamadas)"
-        Assert-Que ((& $lee) -eq 'RDP|True|3,MSSQL|True|0,MySQL|False|0') (& $lee)
+        Assert-Que ((& $lee) -eq 'RDP|True|3,ActiveDirectory|True|0,FTP|True|0,FileMaker|True|0,MSSQL|True|0,MySQL|False|0') (& $lee)
         $x = New-Object Xml.XmlDocument; $x.Load($r.Config)
         Assert-Que ($x.SelectNodes("//ExpressionsToBlock//Group[Source='RDP' and FailedLoginThreshold='3']").Count -eq 2 -and $x.SelectNodes("//ExpressionsToNotify//Group").Count -eq 1 -and $x.InnerXml.Contains('<![CDATA[ ^(?<log>4625)$ ]]>')) 'el archivo'
         Assert-Que ((Get-Bloqueadas) -contains '9.9.9.9') 'soltó un bloqueo'
@@ -504,6 +504,68 @@ try {
         foreach ($malo in 'Otro|True|0', 'RDP|True|2', 'RDP|True', "RDP|True|5`n") { Assert-Falla { Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @($malo) } '' }
         $script:F.Falla['Stop-SisServicio'] = $true; Assert-Falla { Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false @('RDP|True|4') } 'simulada'
         Assert-Que ((& $texto) -ceq $fabrica -and $script:F.Servicios['BeitonIDS'].Estado -eq 'Running') 'cambió algo sin detener'
+    }
+    Prueba 'reglas propias: detectan lo real, no se dejan engañar y no vacían los registros del cliente' {
+        Install-Prueba
+        $x = New-Object Xml.XmlDocument; $x.Load((Get-Rutas).Config)
+        Assert-Que ($x.SelectNodes("//LogFile[MaxFileSize!='0']").Count -eq 0) 'IPBan vaciaría un registro'
+        Assert-Que ([IO.File]::ReadAllText((Get-Rutas).ConfigFabrica) -ceq $configIPBan) 'el original cambió'
+        # Igual que IPBan: texto sin CR, entre saltos de línea y con estas opciones.
+        $halla = { param($id, $texto)
+            $re = New-Object Text.RegularExpressions.Regex $x.SelectSingleNode("//LogFile[Id='$id']/FailedLoginRegex").InnerText.Trim(), 'IgnoreCase, CultureInvariant, Multiline'
+            ($re.Matches("`n$texto`n") | ForEach-Object { "$($_.Groups['ipaddress_exact'].Value)|$($_.Groups['username'].Value)" }) -join ',' }
+        $ftp = @('#Fields: date time c-ip cs-username s-ip s-port cs-method cs-uri-stem sc-status sc-win32-status sc-substatus x-session x-fullpath', '2025-03-20 07:40:27 203.0.113.5 - 192.0.2.1 21 USER Jason 331 0 0 849d7cae -',
+            '2025-03-20 07:40:29 203.0.113.5 - 192.0.2.1 21 PASS *** 530 1326 41 849d7cae -', '2025-03-20 07:40:30 2001:db8::9 - ::1 21 PASS anonymous@ 530 1326 42 1a -',
+            '2025-03-20 07:41:00 203.0.113.6 ana 192.0.2.1 21 PASS *** 230 0 0 2b /', '2025-03-20 07:42:00 203.0.113.7 ana 192.0.2.1 21 PASS *** 530 5 1 3c /', '2025-03-20 07:43:00 203.0.113.8 - 192.0.2.1 21 USER PASS 331 1326 0 4d -')
+        Assert-Que ((& $halla 'BeitonIDS_FTP' ($ftp -join "`n")) -eq '203.0.113.5|-,2001:db8::9|-') "FTP: $(& $halla 'BeitonIDS_FTP' ($ftp -join "`n"))"
+        $f = { param($cliente, $cuenta, $n = 661) "2021-01-15 21:04:24.975 -0500`tWarning`t$n`tSRV1`tSECURITY: Client `"$cliente`" authentication failed on database `"a.fmp12`" using `"$cuenta`"." }
+        foreach ($caso in @((& $f '[WebDirect-6517D] [203.0.113.5]' 'ana@ejemplo.com [fmwebdirect]'), '203.0.113.5|ana@ejemplo.com'), @((& $f 'Ana (PC1) [203.0.113.5]' 'admin [fmapp]'), '203.0.113.5|admin'), @((& $f 'Ana [2001:db8::9]' 'admin '), '2001:db8::9|admin'),
+            @((& $f 'x [8.8.8.8] (y) [203.0.113.5]' 'z'), '203.0.113.5|z'), @((& $f 'x [8.8.8.8]" authentication failed on database "a" using "b [c]". [203.0.113.5]' 'z'), ''),
+            @((& $f 'x [203.0.113.5]' '"`tClient "y [8.8.8.8]" authentication failed on database "a" using "b'), ''), @((& $f 'x [203.0.113.5]' 'z' 730), ''), @((& $f 'x [servidor]' 'z'), '')) {
+            $r = & $halla 'BeitonIDS_FileMaker' $caso[0]; Assert-Que ($r -eq $caso[1]) "FileMaker: $($caso[0]) dio $r"
+        }
+        $g = $x.SelectSingleNode("//Group[Id='BeitonIDS_ActiveDirectory']")
+        $ev = { param($id, $estado) $d = New-Object Xml.XmlDocument; $d.LoadXml("<Event><System><EventID>$id</EventID></System><EventData><Data Name='TargetUserName'>ana</Data><Data Name='Status'>$estado</Data><Data Name='IpAddress'>::ffff:203.0.113.5</Data></EventData></Event>")
+            -not @($g.SelectNodes('Expressions/Expression') | Where-Object { $n = $d.SelectSingleNode($_.XPath); -not $n -or $n.InnerText -notmatch $_.Regex.InnerText.Trim() }).Count }
+        Assert-Que ((& $ev 4771 '0x18') -and -not (& $ev 4771 '0x17') -and -not (& $ev 4776 '0x18')) 'Active Directory'
+        Assert-Que ($x.InnerXml -notmatch 'BeitonIDS_[A-Za-z]+</Id>(?:(?!</LogFile>|</Group>).)*\(\?<ipaddress>') 'buscaría nombres en el DNS'
+    }
+    Prueba 'actualizar desde una versión sin reglas propias las agrega, corta la salida y respeta lo elegido' {
+        Install-Prueba; Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false; Send-Intentos '9.9.9.9'; Invoke-CicloFalso
+        # Como lo dejaba la 0.5: sin reglas propias, sin regla de salida y MySQL apagado.
+        $r = Get-Rutas; $script:F.Salida = $null
+        [IO.File]::WriteAllText($r.Config, ($configIPBan -replace '<Group><Id>MySQL_Failed.*', '')); $ajustes = [IO.File]::ReadAllText($r.Ajustes)
+        Assert-Que ((Get-EstadoIDS).Problemas -like '*salir a internet*') 'no avisa que falta la regla'
+        $script:F.Llamadas.Clear(); Update-IDS (Join-Path $temporal 'paquete')
+        Assert-Que ((($script:F.Llamadas -match 'S.*-SisServicio') -join ',') -eq 'Stop-SisServicio,Start-SisServicio') "$($script:F.Llamadas)"
+        Assert-Que (((Get-ServiciosIDS | ForEach-Object { "$($_.Servicio)|$($_.Vigila)" }) -join ',') -eq 'RDP|True,ActiveDirectory|True,FTP|True,FileMaker|True,MSSQL|True,MySQL|False') 'servicios'
+        Assert-Que ($script:F.Salida -eq $r.Ejecutable -and -not (Get-EstadoIDS).Problemas -and [IO.File]::ReadAllText($r.Ajustes) -ceq $ajustes -and (Get-Bloqueadas) -contains '9.9.9.9') "quedó mal: $((Get-EstadoIDS).Problemas)"
+    }
+    Prueba 'en un controlador de dominio anota las contraseñas equivocadas, y al quitar lo regresa' {
+        $script:F.Controlador = $true; Install-Prueba
+        Assert-Que ($script:F.Kerberos -eq 3 -and -not (Get-EstadoIDS).Problemas) "auditoría $($script:F.Kerberos)"
+        Update-IDS (Join-Path $temporal 'paquete'); Assert-Que ((Read-Estado).kerberosAntes -eq 1) 'perdió cómo estaba'
+        $script:F.Kerberos = 1; Assert-Que ((Get-EstadoIDS).Problemas -like '*Active Directory*') 'no avisa'; $script:F.Kerberos = 3
+        Uninstall-IDS; Assert-Que ($script:F.Kerberos -eq 1 -and $script:F.Auditoria -eq 1 -and -not $script:F.Salida) 'no lo regresó'
+    }
+    Prueba 'si nadie confirma, el bloqueo se quita solo; si confirma, se queda' {
+        Install-Prueba; $r = Get-Rutas; $vence = { [IO.File]::WriteAllText($r.PorConfirmar, '2020-01-01T00:00:00Z') }
+        Assert-Falla { Confirm-Bloqueo } 'No hay un bloqueo'
+        Enable-Bloqueo -Confirmo; Assert-Que ($script:F.Relevo -like '*soltar*' -and (Get-PanelIDS).PorConfirmar) 'no quedó la espera'
+        $antes = Read-PorConfirmar; Set-ConfiguracionIDS $listaBuena $true 90 5 '' 24 $false; Assert-Que ((Read-PorConfirmar) -eq $antes) 'guardar otra cosa alargó la espera'
+        Invoke-Soltar; Assert-Que ((Get-PanelIDS).Observando -eq $false) 'lo quitó antes de tiempo'
+        Confirm-Bloqueo; Assert-Que (-not $script:F.Relevo -and -not (Read-PorConfirmar)) 'no confirmó'
+        Invoke-Soltar; Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false; Assert-Que (-not (Get-PanelIDS).Observando -and -not (Read-PorConfirmar)) 'volvió a pedir o lo quitó'
+
+        Set-ConfiguracionIDS $listaBuena $false 60 5 '' 24 $false; Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false; Send-Intentos '8.8.4.4'; Invoke-CicloFalso; & $vence
+        $script:F.Falla['Remove-SisRegla'] = $true; Assert-Falla { Invoke-Soltar } 'No se completó'; Assert-Que ($script:F.Relevo -and (Read-PorConfirmar)) 'no lo intentaría otra vez'; $script:F.Falla.Clear()
+        Invoke-Soltar; $p = Get-PanelIDS
+        Assert-Que ($p.Observando -and $p.Corriendo -and $p.Soltado -and -not $p.PorConfirmar -and -not $script:F.Relevo -and (Get-Bloqueadas).Count -eq 0) 'no soltó'
+        Enable-Bloqueo -Confirmo; Assert-Que (-not (Get-PanelIDS).Soltado) 'sigue el aviso'; Set-ConfiguracionIDS $listaBuena $false 60 5 '' 24 $false; Assert-Que (-not $script:F.Relevo) 'observar no quitó la espera'
+        Enable-Bloqueo -Confirmo; Clear-Bloqueos; Assert-Que (-not $script:F.Relevo -and -not (Read-PorConfirmar)) 'quitar todo no quitó la espera'
+        Resume-Observacion; $script:F.Falla['Set-SisRelevo'] = $true; Assert-Falla { Enable-Bloqueo -Confirmo } 'No se activó'
+        Assert-Que ((Get-PanelIDS).Observando -and -not (Read-PorConfirmar)) 'bloqueó sin red de seguridad'; $script:F.Falla.Clear()
+        Enable-Bloqueo -Confirmo; Uninstall-IDS; Assert-Que (-not $script:F.Relevo) 'quedó la tarea'
     }
     Prueba 'consejos: dice lo que falta y calla lo que está bien' {
         Install-Prueba; Assert-Que ((Get-ConsejosIDS).Consejos.Count -eq 4) 'recién instalado'
@@ -524,7 +586,7 @@ try {
         $abierto = [IO.File]::Open($r.Panel, 'Open', 'Read', 'Read'); try { Assert-Falla { Update-IDS $copia } 'Ciérralo'; Assert-Falla { Uninstall-IDS } 'Ciérralo' } finally { $abierto.Dispose() }
         Assert-Que $script:F.IconoAbierto 'el icono no volvió'
         $script:F.Llamadas.Clear(); Update-IDS $copia
-        Assert-Que (-not ($script:F.Llamadas -match 'Servicio|Regla$|Auditoria')) "$($script:F.Llamadas)"
+        Assert-Que (-not ($script:F.Llamadas -match 'Servicio|Regla$|Set-SisAuditoria')) "$($script:F.Llamadas)"
         Assert-Que ((Get-PanelIDS).AvisosVistos -eq '2026-01-02 03:04:05') 'perdió los avisos vistos'
         Assert-Que (([IO.File]::ReadAllText($r.Redes) + [IO.File]::ReadAllText($r.Ajustes)) -ceq $antes -and (Get-Bloqueadas).Count -eq 1) 'cambió la configuración'
         Assert-Que $script:F.IconoAbierto 'el icono no volvió al actualizar'
@@ -572,9 +634,11 @@ try {
         [IO.File]::WriteAllText($marca, '2026-12-24 10:00:10'); [void]$v.Revisar(); Assert-Que ($v.Nuevos -eq 1) 'marcados'
         $v = New-Object Vigia $temporal; Assert-Que ($v.Revisar() -eq 'Hay 1 bloqueo que no has visto.') 'al volver a entrar'
     }
-    Prueba 'Windows entiende la tarea del icono (se revisa, no se registra)' {
+    Prueba 'Windows entiende las dos tareas (se revisan, no se registran)' {
         $s = New-Object -ComObject Schedule.Service; $s.Connect(); $t = $s.NewTask(0)
-        $t.XmlText = Get-XmlIcono 'C:\Program Files\A & B\Beiton-IDS.exe'
+        $h = [DateTime]'2026-12-24T15:00:00Z'; $t.XmlText = Get-XmlRelevo 'C:\A & B\x.exe' $h.ToUniversalTime()
+        Assert-Que ($t.Actions.Item(1).Arguments -eq 'soltar' -and $t.Triggers.Item(1).StartBoundary -eq '2026-12-24T15:00:05Z' -and $t.Triggers.Item(1).Repetition.Interval -eq 'PT5M' -and $t.Triggers.Item(2).Type -eq 8 -and $t.Settings.StartWhenAvailable -and $t.Principal.UserId -match 'S-1-5-18|SYSTEM') 'la que suelta'
+        $t = $s.NewTask(0); $t.XmlText = Get-XmlIcono 'C:\Program Files\A & B\Beiton-IDS.exe'
         Assert-Que ($t.Actions.Item(1).Path -eq 'C:\Program Files\A & B\Beiton-IDS.exe' -and $t.Actions.Item(1).Arguments -eq 'icono') 'acción'
         Assert-Que ($t.Principal.GroupId -and $t.Principal.RunLevel -eq 1 -and $t.Triggers.Item(1).Type -eq 9 -and $t.Settings.ExecutionTimeLimit -eq 'PT0S' -and $t.Settings.MultipleInstances -eq 0) 'ajustes'
     }
