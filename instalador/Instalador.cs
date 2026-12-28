@@ -42,22 +42,6 @@ static class Programa
             try { using (var p = Process.GetProcessById(anterior)) p.WaitForExit(15000); } catch (ArgumentException) { }
         }
 #endif
-#if !QUITAR
-        // Sin ventana: así lo corre la actualización automática. Solo actualiza; no instala donde no estaba.
-        if (args.Length > 0 && args[0] == "/callado")
-            using (var paquete = new Paquete())
-            {
-                Resultado r;
-                try { r = paquete.Correr("instalar.ps1", "-SoloActualizar", 10); }
-                catch (Exception e) { r = new Resultado { Codigo = -1, Texto = "No se pudo continuar: " + e.Message }; }
-                using (var salida = Console.OpenStandardOutput())
-                {
-                    byte[] texto = Encoding.UTF8.GetBytes(r.Texto);
-                    salida.Write(texto, 0, texto.Length);
-                }
-                return r.Codigo;
-            }
-#endif
         var app = Diseno.Iniciar();
         using (var paquete = new Paquete())
         {
@@ -281,7 +265,7 @@ sealed class Ventana : Window
         catch (Exception e) { trabajando = false; Actualizar(); Decir("No se pudo continuar: " + e.Message, "Rojo"); return; }
         var r = await Correr("instalar.ps1", string.Format(argumentos, paquete.Ruta("redes-elegidas.txt").Replace("'", "''")), 10);
         string bien = (yaInstalado ? "Listo. Beiton IDS quedó actualizado, con tu configuración como estaba." : "Listo. Beiton IDS está observando: todavía no bloquea a nadie.") +
-            "\nEl panel está en el menú Inicio, y su icono, junto al reloj. Las versiones nuevas se instalan solas desde GitHub; se apaga en Ajustes.";
+            "\nEl panel está en el menú Inicio, y su icono, junto al reloj. Avisa cuando hay una versión nueva; se apaga en Ajustes.";
 #endif
         Bien = r.Codigo == 0;
         if (Bien)

@@ -16,7 +16,7 @@ el propio equipo y usa [IPBan](https://github.com/DigitalRuby/IPBan) como motor.
 - Bloquea después de los intentos que elijas, y más tiempo a quien insiste.
 - Nunca bloquea tus redes seguras. Si activas el bloqueo y nadie confirma en 10 minutos, se quita solo.
 - Muestra bloqueos, avisos y registro, y da sugerencias para proteger el equipo.
-- Se actualiza solo desde GitHub, y solo con versiones firmadas por Beiton. Se puede apagar.
+- Avisa cuando hay una actualización y qué mejora. Tú decides si la instalas.
 - No abre puertos ni manda datos.
 
 ## Cómo se instala
@@ -69,4 +69,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File armar.ps1 -Zip <ruta>\IPBan-
 ```
 
 Deja tres archivos en `Despliegue\v<versión>`: `Beiton-IDS-Instalar.exe`, `actualizar.json` y `actualizar.firma`. Los tres se suben a la versión
-`v<versión>` de GitHub, marcada como la última. Los equipos instalados la toman en la madrugada.
+`v<versión>` de GitHub, marcada como la última. Los equipos instalados avisan en menos de un día,
+con las mejoras escritas en `paquete/novedades.json`.

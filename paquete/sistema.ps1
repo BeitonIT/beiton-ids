@@ -188,11 +188,9 @@ function Remove-SisRelevo([string]$Nombre) {
     if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
 }
 
-function Test-SisActualizador([string]$Nombre) { [bool](Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) }
+function Set-SisBuscador([string]$Nombre, [string]$Xml) { [void](Register-ScheduledTask -TaskName $Nombre -Xml $Xml -Force -ErrorAction Stop) }
 
-function Set-SisActualizador([string]$Nombre, [string]$Xml) { [void](Register-ScheduledTask -TaskName $Nombre -Xml $Xml -Force -ErrorAction Stop) }
-
-function Remove-SisActualizador([string]$Nombre) {
+function Remove-SisBuscador([string]$Nombre) {
     if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
 }
 
@@ -225,30 +223,11 @@ function Save-SisDescarga([string]$Url, [string]$Archivo, [long]$Tope, [int]$Seg
     } finally { if ($respuesta) { $respuesta.Dispose() } }
 }
 
-function Invoke-SisInstalador([string]$Archivo, [int]$Minutos) {
-    # Sin ventana. Contesta con texto y con 0 si terminó bien; por dentro tiene su propio tope, más corto.
-    $inicio = New-Object Diagnostics.ProcessStartInfo $Archivo, '/callado'
-    $inicio.UseShellExecute = $false; $inicio.RedirectStandardOutput = $true; $inicio.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
-    $inicio.WorkingDirectory = Split-Path $Archivo
-    $p = [Diagnostics.Process]::Start($inicio)
-    try {
-        $dicho = $p.StandardOutput.ReadToEndAsync()
-        if (-not $p.WaitForExit($Minutos * 60000)) { throw "El instalador no terminó en $Minutos minutos." }
-        if ($p.ExitCode -ne 0) { throw "No se actualizó. $(if ($dicho.Wait(10000)) { $dicho.Result.Trim() })" }
-    } finally { $p.Dispose() }
-}
-
 function Start-SisIcono([string]$Nombre) {
     # En la sesión de quien instala (4 = la que se indica). A los demás les sale al entrar.
     $tareas = New-Object -ComObject Schedule.Service
     $tareas.Connect()
-    $tarea = $tareas.GetFolder('\').GetTask($Nombre)
-    $sesion = (Get-Process -Id $PID).SessionId
-    if ($sesion) { [void]$tarea.RunEx($null, 4, $sesion, $null); return }
-    # Al actualizar solo no hay sesión propia: en las que tienen escritorio. En la de quien no administra, Windows no lo deja.
-    foreach ($s in @(Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty SessionId -Unique)) {
-        try { [void]$tarea.RunEx($null, 4, $s, $null) } catch { Write-Verbose $_.Exception.Message }
-    }
+    [void]$tareas.GetFolder('\').GetTask($Nombre).RunEx($null, 4, (Get-Process -Id $PID).SessionId, $null)
 }
 
 function Stop-SisIcono([string]$Programa) {

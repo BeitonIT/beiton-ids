@@ -13,11 +13,14 @@ function New-LlaveIDS([string]$Llave) {
     } finally { $rsa.Dispose() }
 }
 
-function New-FichaIDS([string]$Instalador, [string]$Version, [string]$Llave, [string]$LlavePublica) {
+function New-FichaIDS([string]$Instalador, [string]$Version, [string]$Llave, [string]$LlavePublica, [string]$Novedades) {
     # Deja actualizar.json y actualizar.firma junto al instalador.
     $carpeta = Split-Path $Instalador
-    $ficha = [ordered]@{ producto = 'Beiton IDS'; version = $Version; bytes = (Get-Item -LiteralPath $Instalador).Length; sha256 = (Get-FileHash -LiteralPath $Instalador -Algorithm SHA256).Hash.ToLower() }
-    $datos = [Text.Encoding]::UTF8.GetBytes(($ficha | ConvertTo-Json -Compress))
+    # Se rehace la lista: PowerShell 5.1 guarda mal la que devuelve ConvertFrom-Json.
+    $lista = [object[]]@([IO.File]::ReadAllText($Novedades) | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { [ordered]@{ version = "$($_.version)"; mejoras = [string[]]@($_.mejoras) } })
+    if (-not @($lista | Where-Object { $_.version -eq $Version -and @($_.mejoras).Count }).Count) { throw "Faltan las mejoras de la $Version en novedades.json: es lo que se le muestra a la gente." }
+    $ficha = [ordered]@{ producto = 'Beiton IDS'; version = $Version; bytes = (Get-Item -LiteralPath $Instalador).Length; sha256 = (Get-FileHash -LiteralPath $Instalador -Algorithm SHA256).Hash.ToLower(); novedades = $lista }
+    $datos = [Text.Encoding]::UTF8.GetBytes(($ficha | ConvertTo-Json -Compress -Depth 5))
     $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
     try {
         $rsa.PersistKeyInCsp = $false

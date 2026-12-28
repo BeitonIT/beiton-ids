@@ -1,0 +1,9 @@
+[
+  {
+    "version": "0.7.0",
+    "mejoras": [
+      "Avisa cuando hay una actualización, dice qué mejora y tú decides si la instalas.",
+      "Baja la versión nueva desde el panel y comprueba que la firmó Beiton."
+    ]
+  }
+]

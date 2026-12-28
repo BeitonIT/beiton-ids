@@ -28,7 +28,9 @@ En ejemplos, solo direcciones de documentación (`192.0.2.0/24`, `198.51.100.0/2
 - **La llave que firma nunca va al repo, a GitHub ni a un mensaje.** Quien la tenga puede instalar lo que quiera en todos los equipos. Si se pierde, los equipos
   instalados ya no aceptan versiones: hay que actualizarlos a mano. No se cambia `$script:LlavePublica` sin el sí del usuario.
 - Los nombres `Beiton-IDS-Instalar.exe`, `actualizar.json` y `actualizar.firma`, y la etiqueta `v<versión>`, no cambian: los buscan los equipos ya instalados.
-- Publicar una versión la instala en todos los equipos esa madrugada: solo con el sí del usuario.
+- **Nunca se instala una versión sin que la persona lo pida** (decisión del usuario). Se avisa con sus mejoras y, si no la pone, una vez por semana. Cada versión
+  lleva las suyas en `paquete/novedades.json`, en palabras de quien la usa.
+- Publicar una versión la ofrece a todos los equipos: solo con el sí del usuario.
 - La versión de IPBan es fija, con tamaño y SHA-256 en `paquete/ipban.json`. Al cambiarla, se repite la revisión de `docs/`.
 
 ## Código
@@ -38,12 +40,12 @@ En ejemplos, solo direcciones de documentación (`192.0.2.0/24`, `198.51.100.0/2
   `pruebas/sistema-falso.ps1`, con los mismos parámetros.
 - `panel/`: se abre como administrador y no escucha en ningún puerto. Lee la base y el registro de IPBan sin escribirlos; todo cambio pasa
   por una función de `nucleo.ps1` que revisa lo que recibe. Los nombres de usuario los escribe el atacante: pasan por `Lector.Limpiar`.
-- El icono es el panel con el argumento `icono`. Corre con permisos de administrador desde una tarea, sin preguntar, así que **solo lee**: nada de
+- El icono es el panel con el argumento `icono`. Corre con permisos de administrador desde una tarea, sin preguntar, así que **solo lee** (escribe nada más cuándo avisó de una versión): nada de
   acciones en su menú. Con el argumento `soltar` lo corre una tarea como SYSTEM, sin ventana, y solo puede quitar un bloqueo vencido sin confirmar. El panel lo abre el escritorio, para que Windows sí pida el permiso.
 - Colores, tamaños y controles van en `diseno/Estilos.xaml`. Ver las capturas con `BEITONIDS_CAPTURAS`.
 - `motor\ipban.config` solo se cambia con el servicio detenido (por qué, en `docs/`). El original se guarda en `ipban-fabrica.config` y siempre se parte de él.
 - Página Sugerencias: los consejos solo leen, y el buzón abre el correo de la persona. **El panel nunca manda nada solo.**
-- Actualizar nunca cambia los bloqueos, los ajustes ni las redes seguras, ni vuelve a encender la actualización automática si alguien la apagó. El servicio solo se reinicia si faltan las reglas propias (`MarcaReglas`).
+- Actualizar nunca cambia los bloqueos, los ajustes ni las redes seguras, ni vuelve a encender el aviso de versiones si alguien lo apagó. El servicio solo se reinicia si faltan las reglas propias (`MarcaReglas`).
 - Reglas propias (`$script:ReglasPropias`): solo con un registro real o la documentación del fabricante a la vista, ancladas, con `ipaddress_exact` y `MaxFileSize` en 0. Todo
   lo que escribe un atacante puede intentar pasar por la dirección de otro: cada regla lleva pruebas de eso.
 - `instalador/Instalador.cs` solo muestra y corre los scripts; no decide nada. El compilador de Windows entiende hasta C# 5.
