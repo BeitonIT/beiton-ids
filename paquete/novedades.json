@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.7.1",
+    "mejoras": [
+      "El botón de Inicio vuelve a decir «Actualizar»."
+    ]
+  },
+  {
     "version": "0.7.0",
     "mejoras": [
       "Avisa cuando hay una actualización, dice qué mejora y tú decides si la instalas.",

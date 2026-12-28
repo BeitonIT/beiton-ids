@@ -37,7 +37,7 @@
     <Grid x:Name="contenido" Margin="32,22,32,20">
 
       <ScrollViewer x:Name="paginaInicio" VerticalScrollBarVisibility="Auto" Margin="0,0,-14,0"><StackPanel Margin="0,0,14,0">
-        <DockPanel Margin="0,0,0,16"><Button x:Name="actualizar" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Refrescar"/><TextBlock Style="{StaticResource Titulo}" Text="Inicio" VerticalAlignment="Center"/></DockPanel>
+        <DockPanel Margin="0,0,0,16"><Button x:Name="actualizar" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Actualizar"/><TextBlock Style="{StaticResource Titulo}" Text="Inicio" VerticalAlignment="Center"/></DockPanel>
         <Border x:Name="cajaVersion" Style="{StaticResource Caja}" BorderBrush="{StaticResource Acento}" Margin="0,0,0,14" Visibility="Collapsed"><DockPanel>
           <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icono}" Text="&#xE896;" FontSize="20" Foreground="{StaticResource Acento}" Margin="0,2,16,0" VerticalAlignment="Top"/>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0"><Button x:Name="ahoraNo" Style="{StaticResource Secundario}" Content="Ahora no"/><Button x:Name="instalarVersion" Style="{StaticResource Principal}" Content="Actualizar" Margin="10,0,0,0"/></StackPanel>
