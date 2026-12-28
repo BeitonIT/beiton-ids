@@ -1,8 +1,9 @@
-// Lo que decide el icono junto al reloj: qué avisar y cuándo. Solo lee; no cambia nada.
+// Lo que decide el icono junto al reloj: qué avisar y cuándo. Solo lee; lo único que escribe es cuándo avisó de una versión nueva.
 using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 public sealed class Vigia
 {
@@ -20,6 +21,20 @@ public sealed class Vigia
     }
 
     public static bool EsAviso(Suceso s) { return s.Que == "Bloqueo" || s.Que.StartsWith("Desbloqueo"); }
+
+    // Avisa de una versión nueva una vez por semana, entre todos los que administran el equipo. «Ahora no» en el panel cuenta como aviso.
+    public string RevisarVersion(Version instalada, DateTime ahora)
+    {
+        string ficha = Path.Combine(carpeta, "actualizacion.json"), marca = Path.Combine(carpeta, "aviso-version.txt");
+        if (!File.Exists(ficha) || File.Exists(Path.Combine(carpeta, "sin-avisar.txt"))) return null;
+        var hay = Regex.Match(File.ReadAllText(ficha), "\"Disponible\":\\s*\"(\\d{1,4}\\.\\d{1,4}\\.\\d{1,4})\"");
+        if (!hay.Success || new Version(hay.Groups[1].Value) <= instalada) return null;
+        string cual = hay.Groups[1].Value;
+        var antes = File.Exists(marca) ? File.ReadAllText(marca).Trim().Split('|') : new string[0];
+        if (antes.Length == 3 && antes[0] == cual && Math.Abs((ahora - Fecha(antes[1])).TotalDays) < 7) return null;
+        File.WriteAllText(marca, cual + "|" + ahora.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "|avisado");
+        return "Hay una actualización disponible: " + cual + ". Da clic para ver las mejoras.";
+    }
 
     // El texto para avisar, o null si no hay nada que decir.
     public string Revisar()

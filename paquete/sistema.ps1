@@ -188,6 +188,41 @@ function Remove-SisRelevo([string]$Nombre) {
     if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
 }
 
+function Set-SisBuscador([string]$Nombre, [string]$Xml) { [void](Register-ScheduledTask -TaskName $Nombre -Xml $Xml -Force -ErrorAction Stop) }
+
+function Remove-SisBuscador([string]$Nombre) {
+    if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
+}
+
+function Save-SisDescarga([string]$Url, [string]$Archivo, [long]$Tope, [int]$Segundos) {
+    # La única conexión a internet de todo el paquete. Solo baja: no manda nada del equipo.
+    $limite = [DateTime]::UtcNow.AddSeconds($Segundos)
+    # En Windows Server 2016, .NET no siempre ofrece TLS 1.2 por su cuenta.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $respuesta = $null
+    try {
+        $peticion = [Net.WebRequest]::Create($Url)
+        $peticion.UserAgent = 'Beiton-IDS'; $peticion.Timeout = 30000; $peticion.ReadWriteTimeout = 30000
+        $respuesta = $peticion.GetResponse()
+        if ($respuesta.ResponseUri.Scheme -ne 'https') { throw 'la conexión no es segura.' }
+        $entra = $respuesta.GetResponseStream()
+        $sale = [IO.File]::Create($Archivo)
+        try {
+            $parte = New-Object byte[] 65536; $van = 0
+            while (($n = $entra.Read($parte, 0, $parte.Length)) -gt 0) {
+                $van += $n
+                if ($van -gt $Tope) { throw 'el archivo es más grande de lo que debe.' }
+                if ([DateTime]::UtcNow -gt $limite) { throw "no terminó en $Segundos segundos." }
+                $sale.Write($parte, 0, $n)
+            }
+        } finally { $sale.Dispose() }
+    } catch {
+        $motivo = $_.Exception.GetBaseException().Message
+        if (Test-Path -LiteralPath $Archivo) { Remove-Item -LiteralPath $Archivo -Force -ErrorAction SilentlyContinue }
+        throw "No se pudo bajar de GitHub: $motivo"
+    } finally { if ($respuesta) { $respuesta.Dispose() } }
+}
+
 function Start-SisIcono([string]$Nombre) {
     # En la sesión de quien instala (4 = la que se indica). A los demás les sale al entrar.
     $tareas = New-Object -ComObject Schedule.Service

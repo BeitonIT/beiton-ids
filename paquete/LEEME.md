@@ -12,7 +12,7 @@ Requisitos: Windows 10 (1607), 11 o Server 2016 o posterior, de 64 bits, con el 
 
 ## 2. Instalar (no bloquea a nadie)
 
-Doble clic en `Beiton-IDS-Instalar-0.6.0.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
+Doble clic en `Beiton-IDS-Instalar.exe` y acepta el permiso de administrador. El programa todavía no va firmado: Windows avisa que el
 editor es desconocido.
 
 La ventana ya trae la red del equipo y la dirección desde la que estás conectado. Agrega las que falten, marca la casilla y presiona
@@ -21,7 +21,15 @@ La ventana ya trae la red del equipo y la dirección desde la que estás conecta
 Queda en **observación**: registra los intentos fallidos y no bloquea. No se instala si falta tu dirección o la red del equipo en la lista,
 si ya hay otro IPBan o si el firewall está apagado. Si algo falla, intenta dejar el equipo como estaba y dice si algo no se pudo quitar.
 
-**Actualizar:** doble clic en el instalador nuevo. Los bloqueos, los ajustes y las redes seguras se quedan. Si faltan reglas nuevas, el servicio se reinicia en unos segundos.
+**Actualizar:** desde la 0.7.0, el equipo busca una vez al día si hay una versión nueva en GitHub. Si la hay, el icono avisa y el panel muestra en Inicio «Hay una
+actualización disponible» con sus mejoras. **Tú decides:**
+
+- **Actualizar:** la baja completa, comprueba que la firmó Beiton, cierra el panel y abre el instalador. Los bloqueos, los ajustes y las redes seguras se quedan. Si
+  faltan reglas nuevas, el servicio se reinicia en unos segundos.
+- **Ahora no:** el aviso vuelve en una semana. Nunca se instala nada sin tu permiso.
+- En **Ajustes** se busca en el momento con **Buscar ahora** y se apaga el aviso. Apagado, el equipo no se conecta a GitHub por su cuenta.
+- GitHub ve la dirección de internet del equipo, como en cualquier descarga. No se manda nada más.
+- Sin internet, o desde la 0.6.0 o anterior: doble clic en el instalador nuevo.
 
 Lo que cambia en el servidor:
 
@@ -33,6 +41,7 @@ Lo que cambia en el servidor:
 | Menú Inicio | «Beiton IDS», el panel |
 | Programador de tareas | «Beiton IDS - icono»: muestra el icono al entrar un administrador. Corre con sus permisos, porque el registro no lo puede leer nadie más, y solo lee |
 | Programador de tareas, solo 10 minutos | «Beiton IDS - soltar si nadie confirma»: como SYSTEM, quita el bloqueo recién activado si nadie lo confirma |
+| Programador de tareas | «Beiton IDS - buscar actualizaciones»: una vez al día, como SYSTEM porque anota en la carpeta protegida. No instala nada. No existe si se apaga en Ajustes |
 | Aplicaciones de Windows | «Beiton IDS», para quitarlo |
 | Reglas del firewall | «Beiton IDS - sin salida a internet», que no deja conectarse a IPBan. Las demás se llaman `BeitonIDS_…` y solo existen cuando hay bloqueos |
 
@@ -42,7 +51,7 @@ Menú Inicio → **Beiton IDS**. Solo se abre en el propio equipo y pide permiso
 
 - **Inicio:** si observa, bloquea o está apagado, los intentos de las últimas 24 horas y lo que haya que atender. Aquí se quitan todos los bloqueos.
 - **Bloqueos:** dirección, servicio, usuario intentado, desde y hasta cuándo. Marca una o varias y presiona **Desbloquear** (tarda hasta medio minuto).
-- **Avisos:** cada bloqueo y desbloqueo, con un contador de los nuevos en el menú. Todo se queda en el equipo: no se manda nada por correo ni por internet.
+- **Avisos:** cada bloqueo y desbloqueo, con un contador de los nuevos en el menú. No se mandan por correo ni por internet.
 - **Registro:** lo que ha pasado, con buscador. Muestra a lo más los últimos 1000 renglones; el archivo completo es `C:\Program Files\BeitonIDS\motor\logfile.txt`.
 - **Redes seguras:** las que nunca se bloquean. No se guarda si falta la red del equipo o la dirección desde la que estás conectado.
 - **Servicios:** por dónde se vigila (Escritorio remoto, Active Directory, FTP, FileMaker, SQL Server, VPN, correo…). Cada uno se apaga o se bloquea con otro número de intentos fallidos. Al guardar, el servicio se reinicia en unos segundos; los bloqueos no se sueltan.
@@ -107,6 +116,8 @@ local no sirve: IPBan no cuenta las direcciones privadas.
 | 2c | Con el panel cerrado, provocar otro bloqueo | El icono junto al reloj avisa; al darle clic, Windows pide permiso y abre el panel | |
 | 2d | Activar el bloqueo y no confirmar | A los 10 minutos vuelve a observar solo y el panel lo dice | |
 | 2e | Fallar la contraseña en FTP, FileMaker o Active Directory, si el equipo los tiene | Sale en Registro con su servicio y la dirección correcta | |
+| 2f | Con una versión nueva publicada, correr la tarea «Beiton IDS - buscar actualizaciones» | El icono avisa y el panel muestra las mejoras; no se instala nada | |
+| 2g | Presionar «Ahora no», y después «Actualizar» desde Ajustes | El aviso se quita; luego se cierra el panel, el instalador actualiza y los bloqueos siguen | |
 | 3 | Esperar 5 minutos | Se suelta sola | |
 | 3b | Volver a fallar 5 veces con esa dirección | Se bloquea otra vez, ahora por las horas de «quien insiste» | |
 | 3c | En Servicios, poner 3 intentos a Escritorio remoto y guardar | El servicio reinicia, los bloqueos siguen y bloquea al tercer intento | |

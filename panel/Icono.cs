@@ -32,7 +32,9 @@ static class Icono
                     {
                         string texto = vigia.Revisar();
                         icono.Text = vigia.Nuevos == 0 ? "Beiton IDS" : "Beiton IDS: " + vigia.Nuevos + (vigia.Nuevos == 1 ? " aviso nuevo" : " avisos nuevos");
-                        if (texto != null) icono.ShowBalloonTip(10000, "Beiton IDS", texto, ToolTipIcon.Warning);
+                        if (texto != null) { icono.ShowBalloonTip(10000, "Beiton IDS", texto, ToolTipIcon.Warning); return; }
+                        texto = vigia.RevisarVersion(Assembly.GetExecutingAssembly().GetName().Version, DateTime.Now);
+                        if (texto != null) icono.ShowBalloonTip(10000, "Beiton IDS", texto, ToolTipIcon.Info);
                     }
                     catch (IOException) { icono.Text = "Beiton IDS: no se pudo leer el registro"; }
                     catch (UnauthorizedAccessException) { icono.Text = "Beiton IDS: no se pudo leer el registro"; }

@@ -89,7 +89,7 @@ sealed class Motor : IDisposable
         espacio = nuevo;
     }
 
-    public async Task<PSObject> Correr(string funcion, Dictionary<string, object> datos)
+    public async Task<PSObject> Correr(string funcion, Dictionary<string, object> datos, int tope = 3)
     {
         await turno.WaitAsync();
         try
@@ -103,11 +103,11 @@ sealed class Motor : IDisposable
                     ps.AddCommand(funcion);
                     if (datos != null) foreach (var d in datos) ps.AddParameter(d.Key, d.Value);
                     var espera = ps.BeginInvoke();
-                    if (!espera.AsyncWaitHandle.WaitOne(TimeSpan.FromMinutes(3)))
+                    if (!espera.AsyncWaitHandle.WaitOne(TimeSpan.FromMinutes(tope)))
                     {
                         ps.BeginStop(null, null);
                         espacio = null;   // el siguiente intento empieza limpio
-                        throw new TimeoutException("Windows no contestó en 3 minutos.");
+                        throw new TimeoutException("No terminó en " + tope + " minutos.");
                     }
                     return ps.EndInvoke(espera).LastOrDefault();
                 }
@@ -229,16 +229,16 @@ sealed class Panel : Window
     readonly DataGrid bloqueos, avisos, registro;
     readonly TextBox buscar, redes, miDireccion;
     readonly RadioButton observar, bloquear, otraVez, primerFallo;
-    readonly CheckBox fuerte, siempre;
+    readonly CheckBox fuerte, siempre, avisaVersion;
     readonly Numero intentos, horas, minutos, horasFuerte;
-    readonly Button soltar, vistos, encender, emergencia, guardarRedes, guardarAjustes, actualizar, guardarServicios, revisarConsejos, copiarIdea, escribirIdea;
+    readonly Button soltar, vistos, encender, emergencia, guardarRedes, guardarAjustes, actualizar, guardarServicios, revisarConsejos, copiarIdea, escribirIdea, buscarVersion;
     readonly TextBox idea;
     readonly List<FilaServicio> servicios = new List<FilaServicio>();
 
     List<Suceso> sucesos = new List<Suceso>();
     DateTime visto = DateTime.MinValue, ultimoAviso = DateTime.MinValue;
     DateTime? porConfirmar;
-    string motorCarpeta, baseDatos, version = "";
+    string motorCarpeta, baseDatos, version = "", disponible = "", mejoras = "", firmaVersion = "";
     bool observando = true, corriendo, ocupado, cambiandoCampos, redesTocadas, ajustesTocados, serviciosTocados, cerrarSinPreguntar, conFalla;
     TaskCompletionSource<bool> respuesta;
     IInputElement antesDePreguntar;
@@ -270,7 +270,7 @@ sealed class Panel : Window
         horas = new Numero(El<TextBox>("horas"), El<Button>("horasMenos"), El<Button>("horasMas"), 0, 720);
         minutos = new Numero(El<TextBox>("minutos"), El<Button>("minutosMenos"), El<Button>("minutosMas"), 0, 59);
         horasFuerte = new Numero(El<TextBox>("horasFuerte"), El<Button>("horasFuerteMenos"), El<Button>("horasFuerteMas"), 1, 8760);
-        fuerte = El<CheckBox>("fuerte"); siempre = El<CheckBox>("siempre"); otraVez = El<RadioButton>("otraVez"); primerFallo = El<RadioButton>("primerFallo");
+        fuerte = El<CheckBox>("fuerte"); siempre = El<CheckBox>("siempre"); avisaVersion = El<CheckBox>("avisaVersion"); buscarVersion = El<Button>("buscarVersion"); otraVez = El<RadioButton>("otraVez"); primerFallo = El<RadioButton>("primerFallo");
         guardarServicios = El<Button>("guardarServicios"); revisarConsejos = El<Button>("revisarConsejos");
         copiarIdea = El<Button>("copiarIdea"); escribirIdea = El<Button>("escribirIdea"); idea = El<TextBox>("idea");
 
@@ -304,6 +304,8 @@ sealed class Panel : Window
             if (ocupado) return;
             // Ya se cumplió el plazo: se vuelve a leer hasta ver que se quitó solo.
             if (porConfirmar != null && DateTime.Now > porConfirmar.Value.AddSeconds(20) && !conFalla) await Hacer("", null, null, null);
+            // Hay una versión nueva, o ya toca recordarla: se muestra aunque el panel lleve días abierto.
+            else if (motorCarpeta != null && !conFalla && FirmaVersion() != firmaVersion) await Hacer("", null, null, null);
             else await LeerDatos();
         };
         actualizar.Click += async delegate { await Hacer("Leyendo…", null, null, null); };
@@ -340,6 +342,10 @@ sealed class Panel : Window
             if (bloquea && observando && !await Confirmar("¿Empezar a bloquear?", "Estas redes nunca se bloquean:\n\n" + redes.Text.Trim() + "\n\nRevisa que estén todas las direcciones desde donde se administra este equipo.\n\nDespués tienes 10 minutos para confirmar que puedes entrar. Si nadie confirma, el bloqueo se quita solo.", "Empezar a bloquear")) return;
             await Guardar(bloquea, bloquea ? "Guardado. El bloqueo está activo en unos 15 segundos." : "Guardado. Solo observa: no bloquea a nadie.");
         };
+        avisaVersion.Checked += delegate { toca(); }; avisaVersion.Unchecked += delegate { toca(); };
+        buscarVersion.Click += async delegate { if (disponible.Length > 0) await Actualizarse(); else if (await Hacer("Buscando en GitHub…", "Find-ActualizacionIDS", null, null)) Decir(disponible.Length > 0 ? "Hay una versión nueva: " + disponible + "." : "Ya tienes la última versión.", "Verde"); };
+        El<Button>("instalarVersion").Click += async delegate { await Actualizarse(); };
+        El<Button>("ahoraNo").Click += async delegate { await Hacer("Guardando…", "Suspend-AvisoVersion", null, "Se te recordará en una semana. Si cambias de idea, está en Ajustes."); };
         guardarServicios.Click += async delegate { await Guardar(!observando, "Servicios guardados."); };
         El<RadioButton>("irSugerencias").Checked += async delegate { await LeerConsejos(); };
         revisarConsejos.Click += async delegate { await LeerConsejos(); };
@@ -363,6 +369,63 @@ sealed class Panel : Window
     {
         El<StackPanel>("cajaFuerte").Ver(fuerte.IsChecked == true);
         El<StackPanel>("cajaHorasFuerte").Ver(siempre.IsChecked != true);
+    }
+
+    // ---------- Actualizar ----------
+
+    // Baja el instalador ya comprobado, lo abre y cierra el panel: Windows no deja cambiar un programa abierto.
+    async Task Actualizarse()
+    {
+        if (redesTocadas || ajustesTocados || serviciosTocados) { Decir("Hay cambios sin guardar. Guárdalos antes de actualizar.", "Ambar"); return; }
+        if (!await Confirmar("¿Actualizar a la versión " + disponible + "?", (mejoras.Length > 0 ? mejoras + "\n\n" : "") + "Se baja de GitHub, se cierra el panel y se abre el instalador: ahí presiona Actualizar. Los bloqueos, los ajustes y las redes seguras se quedan como están.", "Bajar")) return;
+        PSObject archivo = null;
+        ocupado = true;
+        El<Grid>("contenido").IsEnabled = false;
+        El<ProgressBar>("avance").Visibility = Visibility.Visible;
+        Decir("Bajando la versión " + disponible + "… puede tardar unos minutos.", "Suave");
+        string falla = null;
+        try
+        {
+            archivo = await motor.Correr("Receive-ActualizacionIDS", null, 20);
+            if (archivo == null) falla = "Ya no hay una versión nueva publicada.";
+            else
+            {
+#if PRUEBA
+                File.WriteAllText(Path.Combine(args[0], "instalador.txt"), archivo.ToString());
+#else
+                using (Process.Start(new ProcessStartInfo(archivo.ToString()) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(archivo.ToString()) })) { }
+#endif
+            }
+        }
+        catch (Exception e) { falla = e.Message; }
+        ocupado = false;
+        El<Grid>("contenido").IsEnabled = true;
+        El<ProgressBar>("avance").Visibility = Visibility.Hidden;
+        if (falla != null) { Decir(falla, "Rojo"); return; }
+#if !PRUEBA
+        cerrarSinPreguntar = true;
+        Close();
+#endif
+    }
+
+    string FirmaVersion()
+    {
+        string carpeta = Path.GetDirectoryName(motorCarpeta);
+        return string.Join("|", new[] { "actualizacion.json", "aviso-version.txt" }.Select(a => File.GetLastWriteTimeUtc(Path.Combine(carpeta, a)).Ticks));
+    }
+
+    void PintarVersion(PSObject e)
+    {
+        disponible = Dato(e, "Disponible");
+        mejoras = string.Join("\n", Dato(e, "Mejoras").Split('\n').Where(m => m.Trim().Length > 0).Select(m => "• " + m.Trim()));
+        El<Border>("cajaVersion").Ver(disponible.Length > 0 && Si(e, "MostrarAviso"));
+        Texto("tituloVersion").Text = "Hay una actualización disponible: " + disponible;
+        Texto("mejorasVersion").Text = mejoras;
+        buscarVersion.Content = disponible.Length > 0 ? "Actualizar" : "Buscar ahora";
+        DateTime cuando;
+        string revisado = DateTime.TryParse(Dato(e, "Revisado"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out cuando) ? "Última revisión: " + cuando.ToString("dd/MM/yyyy HH:mm") + "." : "Todavía no se ha revisado.";
+        string falla = Dato(e, "FallaActualizar");
+        Texto("textoVersion").Text = (disponible.Length > 0 ? "Hay una versión nueva: " + disponible + "." : "Tienes la versión " + version + ". " + revisado) + (falla.Length > 0 ? "\nEl último intento falló. " + falla : "");
     }
 
     // ---------- Sugerencias ----------
@@ -465,6 +528,7 @@ sealed class Panel : Window
         visto = Vigia.Fecha(Dato(e, "AvisosVistos"));
         int m = int.Parse(Dato(e, "Minutos")), veces = int.Parse(Dato(e, "Intentos")), hf = int.Parse(Dato(e, "HorasFuerte"));
         version = Dato(e, "VersionIDS");
+        firmaVersion = FirmaVersion();
 
         string color = !corriendo ? "Rojo" : observando ? "Ambar" : "Verde";
         El<Border>("estado").Background = Diseno.Color(color + "Suave");
@@ -475,6 +539,8 @@ sealed class Panel : Window
         Texto("detalle").Text = !corriendo ? "No vigila ni bloquea a nadie." : observando ? "Anota los intentos fallidos y no bloquea a nadie. Para bloquear, ve a Ajustes." :
             "Bloquea durante " + Duracion(m) + " a quien falle " + veces + " veces" + (hf == 0 ? "." : hf < 0 ? ", y para siempre a quien insista." : ", y " + Duracion(60 * hf) + " a quien insista.");
         Texto("version").Text = "Versión " + version + "\nIPBan " + Dato(e, "Version") + (corriendo ? " · " + Dato(e, "MemoriaMB") + " MB" : "");
+        PintarVersion(e);
+        if (disponible.Length > 0) Texto("version").Text += "\nHay una nueva: " + disponible;
         encender.Ver(!corriendo);
         DateTime limite;
         porConfirmar = DateTime.TryParse(Dato(e, "PorConfirmar"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out limite) ? (DateTime?)limite : null;
@@ -502,6 +568,7 @@ sealed class Panel : Window
                 horasFuerte.Valor = hf > 0 ? hf : 24;
                 primerFallo.IsChecked = Si(e, "AlPrimerFallo");
                 otraVez.IsChecked = !Si(e, "AlPrimerFallo");
+                avisaVersion.IsChecked = Si(e, "AvisaVersion");
                 VerFuerte();
             }
             if (!serviciosTocados) PintarServicios(Lista(e, "Servicios"));
@@ -605,7 +672,7 @@ sealed class Panel : Window
         if (await Hacer("Guardando…", "Set-ConfiguracionIDS", new Dictionary<string, object> {
             { "TextoRedes", redes.Text }, { "Bloquear", conBloqueo }, { "MinutosBloqueo", horas.Valor * 60 + minutos.Valor }, { "Intentos", intentos.Valor },
             { "HorasFuerte", fuerte.IsChecked != true ? 0 : siempre.IsChecked == true ? -1 : horasFuerte.Valor }, { "AlPrimerFallo", primerFallo.IsChecked == true },
-            { "Servicios", servicios.Select(s => s.Texto).ToArray() }, { "MiDireccion", miDireccion.Text.Trim() } }, null))
+            { "Servicios", servicios.Select(s => s.Texto).ToArray() }, { "AvisaVersion", avisaVersion.IsChecked == true }, { "MiDireccion", miDireccion.Text.Trim() } }, null))
         {
             redesTocadas = ajustesTocados = serviciosTocados = false;
             await Hacer("Leyendo…", null, null, bien);
@@ -740,6 +807,15 @@ sealed class Panel : Window
             siempre.IsChecked = false; horasFuerte.Valor = 48; otraVez.IsChecked = true; await Pulsar(guardarAjustes); El<ScrollViewer>("paginaAjustes").ScrollToEnd(); Foto("13-insiste");
             Comprobar(horasFuerte.Valor == 48 && otraVez.IsChecked == true && siempre.IsChecked == false, "quien insiste"); El<ScrollViewer>("paginaAjustes").ScrollToTop();
             fuerte.IsChecked = false; await Pulsar(guardarAjustes); Comprobar(fuerte.IsChecked == false && !El<StackPanel>("cajaFuerte").IsVisible, "sin segundo bloqueo");
+
+            Comprobar(avisaVersion.IsChecked == true && (string)buscarVersion.Content == "Buscar ahora" && Texto("textoVersion").Text.Contains("Todavía no"), "actualizar, de fábrica: " + Texto("textoVersion").Text);
+            await Pulsar(buscarVersion); El<ScrollViewer>("paginaAjustes").ScrollToEnd(); Foto("16-version");
+            Comprobar(disponible == "99.0.0" && (string)buscarVersion.Content == "Actualizar" && Texto("avisoTexto").Text.Contains("99.0.0"), "buscar versión: " + disponible);
+            Ir("Inicio"); Foto("17-aviso-version"); Comprobar(El<Border>("cajaVersion").IsVisible && Texto("mejorasVersion").Text == "• Mejora uno\n• Mejora dos", "aviso de versión: " + Texto("mejorasVersion").Text);
+            await Pulsar(El<Button>("ahoraNo")); Comprobar(!El<Border>("cajaVersion").IsVisible && disponible == "99.0.0", "ahora no"); Ir("Ajustes");
+            await Pulsar(buscarVersion); Comprobar(File.Exists(Path.Combine(args[0], "instalador.txt")) && File.ReadAllText(File.ReadAllText(Path.Combine(args[0], "instalador.txt"))) == "instalador nuevo", "bajar versión");
+            avisaVersion.IsChecked = false; await Pulsar(guardarAjustes); Comprobar(avisaVersion.IsChecked == false && !ajustesTocados, "apagar el aviso de versiones");
+            El<ScrollViewer>("paginaAjustes").ScrollToTop();
 
             Ir("Sugerencias"); for (int i = 0; i < 100 && !revisarConsejos.IsEnabled; i++) await Task.Delay(50);
             Comprobar(El<StackPanel>("listaConsejos").Children.Count == 5 && !escribirIdea.IsEnabled, "consejos: " + El<StackPanel>("listaConsejos").Children.Count + " " + Texto("resumenConsejos").Text);

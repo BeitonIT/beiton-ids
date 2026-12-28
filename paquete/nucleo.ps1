@@ -1,7 +1,7 @@
 ﻿# Beiton IDS: reglas del paquete. Aquí no se toca Windows directamente; eso va en sistema.ps1 (funciones *-Sis*).
 # Las pruebas cargan este mismo archivo con un sistema falso.
 
-$script:VersionIDS = '0.6.0'
+$script:VersionIDS = '0.7.0'
 $script:Icono = 'Beiton IDS - icono'
 $script:Nombre = 'BeitonIDS'
 $script:Prefijo = 'BeitonIDS_'
@@ -11,6 +11,9 @@ $script:AuditoriaKerberos = '{0CCE9242-69AE-11D9-BED3-505054503030}' # subcatego
 $script:ReglaSalida = 'Beiton IDS - sin salida a internet'
 $script:Relevo = 'Beiton IDS - soltar si nadie confirma'
 $script:MinutosConfirmar = 10
+$script:Buscador = 'Beiton IDS - buscar actualizaciones'
+$script:Origen = 'https://github.com/BeitonIT/beiton-ids/releases'
+$script:LlavePublica = '<RSAKeyValue><Modulus>tMKpe0i/ttBPndgbY3rOEJgk3fayKm5W7k4AJNSXoWAhnJSnHBum94FnBoYw2bYmpMFsodKukogk6f+Pi07JbW7TEDMbFFzslBqf9Kbr/Qj+UDbwOSofqhhohSK/+WeCcCnvVdeWvdI2TQ3EBh+tDOsEKpWCOJDDRH4fzZ+t6aIIrdnCSc+/lj+9BV3QSICn05ME8WcTp0OpMsPGIVZnV4/9j7rvMnaXMUiMHo5d3TTfA012S1709vKgasqber+lB6GYg+Y81YTPZ0ZFgDJx087FtPKydynSH8OEHMuoyuyo3qurDsj4uula4IZhxw2mwbXFZVfXgTDPAFtJ0ikPzoEtENgweVcpIaugTbdA7vwm1F8tH5khl/5A4WCkUP0H8fIiG8uBS4Butcggxs/kmi/mYV3XRGscY2i4RyRlYJ/qlwj6KP/9jftXIMfOTSwmsMAHXxlDGU8GqRYdq0CUMIaJd9JUfMY9GhBccT0XH8T69PM73pGsdctu7FQ98eUB</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'               # con ella se comprueba la firma de cada versión; la pone llave.ps1
 $script:RegexObservar = '.'             # todo cuenta como red segura: se registra y nunca se bloquea
 if (-not $script:RutaBase) { $script:RutaBase = Join-Path $env:ProgramFiles 'BeitonIDS' }
 if ($null -eq $script:EsperaMaxima) { $script:EsperaMaxima = 60 }
@@ -28,6 +31,10 @@ function Get-Rutas {
         Estado       = Join-Path $script:RutaBase 'estado.json'
         PorConfirmar = Join-Path $script:RutaBase 'por-confirmar.txt'
         Soltado      = Join-Path $script:RutaBase 'soltado.txt'
+        SinAvisar = Join-Path $script:RutaBase 'sin-avisar.txt'
+        Actualizacion = Join-Path $script:RutaBase 'actualizacion.json'
+        AvisoVersion = Join-Path $script:RutaBase 'aviso-version.txt'
+        Descargas    = Join-Path $script:RutaBase 'descargas'
         Ejecutable   = Join-Path $motor 'DigitalRuby.IPBan.exe'
         Config       = Join-Path $motor 'ipban.config'
         ConfigFabrica = Join-Path $script:RutaBase 'ipban-fabrica.config'
@@ -469,6 +476,7 @@ function Get-PanelIDS {
     $estado = Get-EstadoIDS
     if (-not $estado.Version) { throw 'Beiton IDS no está instalado en este equipo.' }
     $ajustes = Get-AjustesActuales
+    $version = Read-Actualizacion
     [pscustomobject]@{
         Modo       = $estado.Modo
         Observando = $ajustes.Observando
@@ -487,6 +495,12 @@ function Get-PanelIDS {
         PorConfirmar = $(if ($estado.PorConfirmar) { $estado.PorConfirmar.ToString('s') + 'Z' })
         Soltado    = Test-Path -LiteralPath $r.Soltado
         AvisosVistos = $(if (Test-Path -LiteralPath $r.Avisos) { [IO.File]::ReadAllText($r.Avisos).Trim() })
+        AvisaVersion = Test-AvisaVersion
+        Disponible = $(if ($version.Disponible -match '^[\d.]+$' -and [Version]$version.Disponible -gt [Version](Get-VersionInstalada)) { $version.Disponible })
+        Mejoras    = $version.Mejoras
+        MostrarAviso = (Test-AvisaVersion) -and -not (Test-AvisoPospuesto $version.Disponible)
+        Revisado   = $version.Revisado
+        FallaActualizar = $version.Falla
         Motor      = $r.Motor
         BaseDatos  = $r.BaseDatos
     }
@@ -652,6 +666,146 @@ function Invoke-Soltar {
     Stop-Espera
 }
 
+# ---------- Actualizar desde GitHub ----------
+# Aquí solo se busca, se avisa y se baja; instalar lo decide la persona.
+# Cada versión trae una ficha con su número, su tamaño, su SHA-256 y sus mejoras, firmada con una llave que no está en GitHub. Sin esa firma no se
+# instala nada, aunque alguien entre a la cuenta donde se publica.
+
+function Get-VersionInstalada { $e = Read-Estado; if ($e -and $e.versionIDS) { [string]$e.versionIDS } else { $script:VersionIDS } }
+
+function Read-Actualizacion {
+    # Cómo fue la última revisión. Un archivo dañado cuenta como si no hubiera.
+    $a = @{ Revisado = ''; Disponible = ''; Falla = ''; Mejoras = '' }
+    try {
+        $leido = [IO.File]::ReadAllText((Get-Rutas).Actualizacion) | ConvertFrom-Json
+        foreach ($k in @($a.Keys)) { $a[$k] = "$($leido.$k)" }
+    } catch { Write-Verbose $_.Exception.Message }
+    $a
+}
+
+function Write-Actualizacion([hashtable]$Cambios) {
+    $a = Read-Actualizacion
+    foreach ($k in $Cambios.Keys) { $a[$k] = $Cambios[$k] }
+    Write-TextoSeguro (Get-Rutas).Actualizacion ($a | ConvertTo-Json)
+}
+
+function Test-AvisaVersion { -not (Test-Path -LiteralPath (Get-Rutas).SinAvisar) }
+
+function Get-XmlBuscador([string]$Script) {
+    # De madrugada y a una hora distinta en cada equipo. Si estaba apagado, al encenderlo.
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    @"
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Author>Beiton</Author><Description>Busca en GitHub si hay una versión nueva de Beiton IDS para avisar. No instala nada. Se apaga en Ajustes.</Description></RegistrationInfo>
+  <Triggers><CalendarTrigger><StartBoundary>2026-01-01T02:00:00</StartBoundary><Enabled>true</Enabled><RandomDelay>PT4H</RandomDelay><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers>
+  <Principals><Principal id="Sistema"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Sistema"><Exec><Command>$([Security.SecurityElement]::Escape($powershell))</Command><Arguments>$([Security.SecurityElement]::Escape("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Script`""))</Arguments></Exec></Actions>
+</Task>
+"@
+}
+
+function Set-AvisaVersion([bool]$Si) {
+    $r = Get-Rutas
+    if ($Si) {
+        Set-SisBuscador $script:Buscador (Get-XmlBuscador (Join-Path $r.Herramientas 'buscar-actualizaciones.ps1'))
+        if (Test-Path -LiteralPath $r.SinAvisar) { Remove-Item -LiteralPath $r.SinAvisar -Force }
+        return
+    }
+    Write-TextoSeguro $r.SinAvisar 'Mientras exista este archivo, Beiton IDS no busca versiones nuevas.'
+    Remove-SisBuscador $script:Buscador
+}
+
+function Complete-Programas {
+    # Lo último al instalar y al actualizar. No poder programar la tarea no deshace nada: se dice en Ajustes.
+    $r = Get-Rutas
+    $estado = Read-Estado
+    $estado | Add-Member -NotePropertyName versionIDS -NotePropertyValue $script:VersionIDS -Force
+    Write-TextoSeguro $r.Estado ($estado | ConvertTo-Json)
+    $falla = ''
+    if (Test-AvisaVersion) { try { Set-AvisaVersion $true } catch { $falla = "No se pudo programar la búsqueda de versiones: $($_.Exception.Message)" } }
+    Write-Actualizacion @{ Falla = $falla }
+}
+
+function ConvertFrom-Ficha([byte[]]$Ficha, [string]$Firma) {
+    # Primero la firma: antes de eso no se lee nada de lo que llegó.
+    if (-not $script:LlavePublica) { throw 'Esta versión no trae la llave para comprobar actualizaciones.' }
+    $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+    try {
+        $rsa.PersistKeyInCsp = $false
+        $rsa.FromXmlString($script:LlavePublica)
+        $bien = $false
+        try { $bien = $rsa.VerifyData($Ficha, 'SHA256', [Convert]::FromBase64String($Firma.Trim())) } catch { $bien = $false }
+    } finally { $rsa.Dispose() }
+    if (-not $bien) { throw 'La versión publicada no trae la firma de Beiton. No se instala.' }
+    $f = [Text.Encoding]::UTF8.GetString($Ficha) | ConvertFrom-Json
+    if ($f.producto -cne 'Beiton IDS' -or "$($f.version)" -notmatch '^\d{1,4}\.\d{1,4}\.\d{1,4}\z' -or "$($f.sha256)" -notmatch '^[0-9a-f]{64}\z' -or [long]$f.bytes -lt 1 -or [long]$f.bytes -gt 200MB) {
+        throw 'La ficha de la versión publicada está mal hecha. No se instala.'
+    }
+    # De más nueva a más vieja, solo las que le faltan a este equipo. Es texto para leer: sin caracteres raros y con tope.
+    $instalada = [Version](Get-VersionInstalada)
+    $mejoras = @($f.novedades | Where-Object { "$($_.version)" -match '^\d{1,4}\.\d{1,4}\.\d{1,4}\z' -and [Version]$_.version -gt $instalada -and [Version]$_.version -le [Version]$f.version } |
+        Sort-Object { [Version]$_.version } -Descending | ForEach-Object { $_.mejoras } | ForEach-Object { $m = "$_" -replace '\p{C}', ' '; $m.Substring(0, [Math]::Min(200, $m.Length)) } | Select-Object -First 20)
+    [pscustomobject]@{ Mejoras = $mejoras -join "`n"; Version = [string]$f.version; Bytes = [long]$f.bytes; Sha256 = [string]$f.sha256 }
+}
+
+function Find-ActualizacionIDS {
+    # La ficha de la versión nueva, o nada si ya está la última. Nunca regresa a una anterior.
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
+    $r = Get-Rutas
+    try {
+        if (-not (Test-Path -LiteralPath $r.Descargas)) { [void](New-Item -ItemType Directory -Path $r.Descargas) }
+        $ficha = Join-Path $r.Descargas 'actualizar.json'; $firma = Join-Path $r.Descargas 'actualizar.firma'
+        Save-SisDescarga "$script:Origen/latest/download/actualizar.json" $ficha 100KB 60
+        Save-SisDescarga "$script:Origen/latest/download/actualizar.firma" $firma 10KB 60
+        $f = ConvertFrom-Ficha ([IO.File]::ReadAllBytes($ficha)) ([IO.File]::ReadAllText($firma))
+    } catch { Write-Actualizacion @{ Falla = $_.Exception.Message }; throw }
+    $nueva = [Version]$f.Version -gt [Version](Get-VersionInstalada)
+    Write-Actualizacion @{ Revisado = [DateTime]::UtcNow.ToString('s') + 'Z'; Disponible = $(if ($nueva) { $f.Version } else { '' }); Mejoras = $f.Mejoras; Falla = '' }
+    if ($nueva) { return $f }
+    Get-ChildItem -LiteralPath $r.Descargas -Filter *.exe | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
+function Test-AvisoPospuesto([string]$Version) {
+    # Quien dijo «Ahora no» descansa una semana de esa versión. El mismo archivo lo usa el icono (Vigia.cs) para avisar una vez por semana.
+    $partes = @(); try { $partes = [IO.File]::ReadAllText((Get-Rutas).AvisoVersion).Trim() -split '\|' } catch { return $false }
+    $cuando = [DateTime]::MinValue
+    if ($partes.Count -ne 3 -or $partes[0] -cne $Version -or $partes[2] -cne 'pospuesto') { return $false }
+    if (-not [DateTime]::TryParseExact($partes[1], 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$cuando)) { return $false }
+    [Math]::Abs(([DateTime]::Now - $cuando).TotalDays) -lt 7
+}
+
+function Suspend-AvisoVersion {
+    if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
+    Write-TextoSeguro (Get-Rutas).AvisoVersion "$((Read-Actualizacion).Disponible)|$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture))|pospuesto"
+}
+
+function Test-Descarga([string]$Archivo, $Ficha) {
+    (Test-Path -LiteralPath $Archivo) -and (Get-Item -LiteralPath $Archivo).Length -eq $Ficha.Bytes -and (Get-FileHash -LiteralPath $Archivo -Algorithm SHA256).Hash -eq $Ficha.Sha256
+}
+
+function Receive-ActualizacionIDS {
+    # Baja el instalador nuevo, con todo dentro, y dice dónde quedó. La carpeta solo la pueden cambiar SYSTEM y los administradores.
+    $f = Find-ActualizacionIDS
+    if (-not $f) { return }
+    $archivo = Join-Path (Get-Rutas).Descargas "Beiton-IDS-Instalar-$($f.Version).exe"
+    try {
+        if (-not (Test-Descarga $archivo $f)) {
+            Get-ChildItem -LiteralPath (Get-Rutas).Descargas -Filter *.exe | Remove-Item -Force
+            Save-SisDescarga "$script:Origen/download/v$($f.Version)/Beiton-IDS-Instalar.exe" $archivo $f.Bytes 900
+            if (-not (Test-Descarga $archivo $f)) { Remove-Item -LiteralPath $archivo -Force; throw 'El instalador que se bajó no es el que firmó Beiton. No se instala.' }
+        }
+    } catch { Write-Actualizacion @{ Falla = $_.Exception.Message }; throw }
+    $archivo
+}
+
 # ---------- Acciones ----------
 
 function Set-Complementos {
@@ -741,6 +895,7 @@ function Update-IDS([string]$Paquete) {
                 Write-ConfigIPBan $lista
             } finally { if ($corriendo) { Start-SisServicio $script:Nombre $script:EsperaMaxima } }
         }
+        Complete-Programas
     } finally { Show-Icono }
 }
 
@@ -800,6 +955,7 @@ function Install-IDS {
         Start-SisServicio $script:Nombre $script:EsperaMaxima
         $listo = Wait-Condicion { (Test-Path -LiteralPath $r.Registro) -and (Select-String -LiteralPath $r.Registro -SimpleMatch 'IPBan is running correctly' -Quiet) }
         if (-not $listo) { throw "IPBan no terminó de arrancar en $script:EsperaMaxima segundos." }
+        Complete-Programas
         Show-Icono
     } catch {
         $motivo = $_.Exception.Message
@@ -825,8 +981,8 @@ function Enable-Bloqueo {
     Write-TextoSeguro $r.Ajustes (New-AjustesIPBan (Get-RegexRedes $lista) $MinutosBloqueo $Intentos $actual.HorasFuerte $actual.AlPrimerFallo)
 }
 
-function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$MinutosBloqueo, [int]$Intentos, [string]$MiDireccion, [int]$HorasFuerte = 0, [bool]$AlPrimerFallo = $false, [string[]]$Servicios) {
-    # Lo que guarda el panel. Primero se revisa todo; si algo está mal no cambia nada. Sin -Servicios, esos no se tocan.
+function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$MinutosBloqueo, [int]$Intentos, [string]$MiDireccion, [int]$HorasFuerte = 0, [bool]$AlPrimerFallo = $false, [string[]]$Servicios, $AvisaVersion = $null) {
+    # Lo que guarda el panel. Primero se revisa todo; si algo está mal no cambia nada. Sin -Servicios o -AvisaVersion, esos no se tocan.
     if (-not (Test-SisAdministrador)) { throw 'Abre el panel como administrador.' }
     if (-not (Read-Estado)) { throw 'Beiton IDS no está instalado.' }
     Assert-Ajustes $MinutosBloqueo $Intentos $HorasFuerte
@@ -842,6 +998,7 @@ function Set-ConfiguracionIDS([string]$TextoRedes, [bool]$Bloquear, [int]$Minuto
     $cambian = @($pedidos | Where-Object { $antes[$_.Servicio] -ne "$($_.Vigila)|$(if ($_.Vigila) { $_.Intentos } else { 0 })" }).Count -gt 0
     $ajustes = New-AjustesIPBan $(if ($Bloquear) { Get-RegexRedes $lista } else { $script:RegexObservar }) $MinutosBloqueo $Intentos $HorasFuerte $AlPrimerFallo
 
+    if ($null -ne $AvisaVersion -and [bool]$AvisaVersion -ne (Test-AvisaVersion)) { Set-AvisaVersion ([bool]$AvisaVersion) }
     if ($Bloquear -and (Get-AjustesActuales).Observando) { Start-Espera }
     if (-not $cambian) {
         Write-TextoSeguro $r.Redes $TextoRedes
@@ -952,6 +1109,7 @@ function Uninstall-IDS {
     Invoke-Paso 'Quitar las reglas' { Remove-ReglasPropias } $fallas
     Invoke-Paso 'Quitar la regla de salida' { Remove-SisReglaSalida $script:ReglaSalida } $fallas
     Invoke-Paso 'Quitar la tarea que suelta el bloqueo' { Remove-SisRelevo $script:Relevo } $fallas
+    Invoke-Paso 'Quitar la tarea que busca versiones' { Remove-SisBuscador $script:Buscador } $fallas
     if ($estado -and $estado.auditoriaPuesta -ne $estado.auditoriaAntes) {
         # Solo si sigue como la dejamos: si alguien la cambió después, es suya.
         Invoke-Paso 'Regresar la auditoría' {

@@ -37,7 +37,12 @@
     <Grid x:Name="contenido" Margin="32,22,32,20">
 
       <ScrollViewer x:Name="paginaInicio" VerticalScrollBarVisibility="Auto" Margin="0,0,-14,0"><StackPanel Margin="0,0,14,0">
-        <DockPanel Margin="0,0,0,16"><Button x:Name="actualizar" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Actualizar"/><TextBlock Style="{StaticResource Titulo}" Text="Inicio" VerticalAlignment="Center"/></DockPanel>
+        <DockPanel Margin="0,0,0,16"><Button x:Name="actualizar" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Refrescar"/><TextBlock Style="{StaticResource Titulo}" Text="Inicio" VerticalAlignment="Center"/></DockPanel>
+        <Border x:Name="cajaVersion" Style="{StaticResource Caja}" BorderBrush="{StaticResource Acento}" Margin="0,0,0,14" Visibility="Collapsed"><DockPanel>
+          <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icono}" Text="&#xE896;" FontSize="20" Foreground="{StaticResource Acento}" Margin="0,2,16,0" VerticalAlignment="Top"/>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0"><Button x:Name="ahoraNo" Style="{StaticResource Secundario}" Content="Ahora no"/><Button x:Name="instalarVersion" Style="{StaticResource Principal}" Content="Actualizar" Margin="10,0,0,0"/></StackPanel>
+          <StackPanel><TextBlock x:Name="tituloVersion" Style="{StaticResource Subtitulo}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/><ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto" Margin="0,5,0,0"><TextBlock x:Name="mejorasVersion" Style="{StaticResource Nota}" Foreground="{StaticResource Texto}"/></ScrollViewer></StackPanel>
+        </DockPanel></Border>
         <Border x:Name="estado" Style="{StaticResource Caja}" BorderThickness="0" Padding="22"><DockPanel>
           <Border x:Name="estadoCirculo" Width="52" Height="52" CornerRadius="26" Margin="0,0,18,0"><TextBlock x:Name="estadoIcono" Style="{StaticResource Icono}" FontSize="24" Foreground="White" HorizontalAlignment="Center"/></Border>
           <Button x:Name="encender" DockPanel.Dock="Right" Style="{StaticResource Principal}" Content="Volver a observar" Visibility="Collapsed"/>
@@ -108,6 +113,10 @@
             <RadioButton x:Name="primerFallo" GroupName="insiste" Style="{StaticResource Opcion}" Margin="0,8,0,0"><StackPanel><TextBlock Text="Al primer fallo" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Nota}" Text="Más duro: un solo error después del primer bloqueo."/></StackPanel></RadioButton>
           </StackPanel>
         </StackPanel></Border>
+        <Border Style="{StaticResource Caja}" Margin="0,14,0,0"><DockPanel>
+          <Button x:Name="buscarVersion" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Buscar ahora" Margin="16,0,0,0" VerticalAlignment="Center"/>
+          <CheckBox x:Name="avisaVersion" Style="{StaticResource Casilla}"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="Avisar cuando haya una actualización"/><TextBlock Style="{StaticResource Nota}" Margin="0,2,0,0" Text="Busca en GitHub una vez al día. No instala nada: tú decides. Si no la instalas, lo recuerda cada semana."/><TextBlock x:Name="textoVersion" Style="{StaticResource Nota}" Foreground="{StaticResource Texto}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/></StackPanel></CheckBox>
+        </DockPanel></Border>
         <Border x:Name="cajaDireccion" Style="{StaticResource Caja}" Margin="0,14,0,0" Visibility="Collapsed"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="¿Desde qué dirección estás conectado?"/><TextBlock Style="{StaticResource Nota}" Margin="0,3,0,10" Text="Windows no lo dijo. Escríbela para no dejarte fuera; también se necesita para guardar las redes seguras."/><TextBox x:Name="miDireccion" Width="260" HorizontalAlignment="Left" AutomationProperties.Name="Tu dirección"/></StackPanel></Border>
       </StackPanel></ScrollViewer>
 

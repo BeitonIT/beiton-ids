@@ -265,7 +265,7 @@ sealed class Ventana : Window
         catch (Exception e) { trabajando = false; Actualizar(); Decir("No se pudo continuar: " + e.Message, "Rojo"); return; }
         var r = await Correr("instalar.ps1", string.Format(argumentos, paquete.Ruta("redes-elegidas.txt").Replace("'", "''")), 10);
         string bien = (yaInstalado ? "Listo. Beiton IDS quedó actualizado, con tu configuración como estaba." : "Listo. Beiton IDS está observando: todavía no bloquea a nadie.") +
-            "\nEl panel está en el menú Inicio, y su icono, junto al reloj.";
+            "\nEl panel está en el menú Inicio, y su icono, junto al reloj. Avisa cuando hay una versión nueva; se apaga en Ajustes.";
 #endif
         Bien = r.Codigo == 0;
         if (Bien)

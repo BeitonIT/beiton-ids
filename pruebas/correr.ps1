@@ -89,6 +89,21 @@ function New-Escenario([string]$Lista = $listaBuena) {
     @{ Paquete = $copia; Zip = $zip; Redes = $redes; TengoOtraEntrada = $true }
 }
 function Install-Prueba { $e = New-Escenario; Install-IDS @e }
+function New-Publicada([string]$Version, [string]$Contenido = 'instalador nuevo') {
+    # Lo que habría en GitHub, firmado con una llave hecha para la prueba.
+    if (-not $script:LlavePrueba) {
+        . (Join-Path $raiz 'instalador\firmar.ps1')
+        $script:LlavePrueba = Join-Path ([IO.Path]::GetTempPath()) ('beitonids-llave-' + [Guid]::NewGuid().ToString('N'))
+        $script:LlavePublica = New-LlaveIDS $script:LlavePrueba
+    }
+    . (Join-Path $raiz 'instalador\firmar.ps1')
+    $sube = Join-Path $temporal 'sube'; [void](New-Item -ItemType Directory -Path $sube -Force); $exe = Join-Path $sube 'x.exe'
+    [IO.File]::WriteAllText($exe, $Contenido); $novedades = Join-Path $sube 'novedades.json'
+    [IO.File]::WriteAllText($novedades, "[{`"version`":`"0.0.2`",`"mejoras`":[`"Vieja`"]},{`"version`":`"98.0.0`",`"mejoras`":[`"Mejora dos`"]},{`"version`":`"$Version`",`"mejoras`":[`"Mejora uno`"]}]")
+    New-FichaIDS $exe $Version $script:LlavePrueba $script:LlavePublica $novedades
+    $script:F.Internet = @{ "$script:Origen/download/v$Version/Beiton-IDS-Instalar.exe" = [IO.File]::ReadAllBytes($exe) }
+    foreach ($a in 'actualizar.json', 'actualizar.firma') { $script:F.Internet["$script:Origen/latest/download/$a"] = [IO.File]::ReadAllBytes((Join-Path $sube $a)) }
+}
 function Get-Bloqueadas { @((Get-EstadoIDS).Bloqueadas) }
 function Send-Intentos([string]$Ip, [int]$Veces = 5) { 1..$Veces | ForEach-Object { Send-Evento4625 $Ip } }
 
@@ -115,7 +130,10 @@ try {
     }
     Prueba 'nada del paquete descarga ni manda datos' {
         $texto = (Get-ChildItem $paquete, (Join-Path $raiz 'instalador'), (Join-Path $raiz 'diseno'), $panel -Include *.ps1, *.cmd, *.cs -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
-        Assert-Que ($texto -notmatch 'Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|Start-BitsTransfer|Invoke-Expression|\biex\b|curl') 'hay una descarga'
+        # La única salida es la que baja versiones, en sistema.ps1, y solo de la página de versiones de este proyecto.
+        Assert-Que ([regex]::Matches($texto, 'WebRequest\]').Count -eq 1 -and [regex]::Matches($texto, 'Save-SisDescarga "\$script:Origen/').Count -eq 3 -and [regex]::Matches($texto, 'Save-SisDescarga').Count -eq 4) 'hay otra descarga'
+        Assert-Que ($script:Origen -ceq 'https://github.com/BeitonIT/beiton-ids/releases') 'baja de otro lado'
+        Assert-Que ($texto -notmatch 'TcpClient|UdpClient|Net\.Sockets|ServerCertificateValidationCallback|Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|Start-BitsTransfer|Invoke-Expression|\biex\b|curl') 'hay una descarga'
     }
     }
 
@@ -567,6 +585,54 @@ try {
         Assert-Que ((Get-PanelIDS).Observando -and -not (Read-PorConfirmar)) 'bloqueó sin red de seguridad'; $script:F.Falla.Clear()
         Enable-Bloqueo -Confirmo; Uninstall-IDS; Assert-Que (-not $script:F.Relevo) 'quedó la tarea'
     }
+    Prueba 'busca versiones nuevas y dice qué mejoran, sin bajar ni instalar nada, y nunca una anterior ni la misma' {
+        Install-Prueba; Assert-Que ($script:F.Buscador -like '*buscar-actualizaciones.ps1*' -and (Get-PanelIDS).AvisaVersion) 'no quedó programada'
+        New-Publicada '99.0.0'; $script:F.Llamadas.Clear(); [void](Find-ActualizacionIDS); $p = Get-PanelIDS
+        Assert-Que ($p.Disponible -eq '99.0.0' -and $p.MostrarAviso -and $p.Mejoras -eq "Mejora uno`nMejora dos") "aviso: $($p.Mejoras)"
+        Assert-Que (@($script:F.Llamadas -eq 'Save-SisDescarga').Count -eq 2 -and -not @(Get-ChildItem (Get-Rutas).Descargas -Filter *.exe).Count) 'bajó el instalador sin preguntar'
+        # Cuando la persona dice que sí; la segunda vez no vuelve a bajar lo que ya tiene.
+        Assert-Que ([IO.File]::ReadAllText((Receive-ActualizacionIDS)) -eq 'instalador nuevo') 'no lo bajó'
+        $script:F.Llamadas.Clear(); [void](Receive-ActualizacionIDS); Assert-Que (@($script:F.Llamadas -eq 'Save-SisDescarga').Count -eq 2) 'bajó otra vez'
+        foreach ($v in '0.0.1', $script:VersionIDS) { New-Publicada $v; Assert-Que (-not (Receive-ActualizacionIDS) -and -not (Get-PanelIDS).Disponible -and (Get-PanelIDS).Revisado) "ofreció $v" }
+    }
+    Prueba 'si no la instalan, avisa una vez por semana: en el panel y en el icono' {
+        Install-Prueba; New-Publicada '99.0.0'; [void](Find-ActualizacionIDS); $r = Get-Rutas; $v = New-Object Vigia $r.Base; $mia = [Version]'0.7.0.0'; $hoy = [DateTime]::Now
+        Assert-Que ($v.RevisarVersion($mia, $hoy) -like 'Hay una actualización disponible: 99.0.0*') 'no avisó'
+        Assert-Que ($null -eq $v.RevisarVersion($mia, $hoy.AddDays(6.9)) -and $null -eq (New-Object Vigia $r.Base).RevisarVersion($mia, $hoy.AddDays(1))) 'avisó antes de la semana'
+        Assert-Que ((Get-PanelIDS).MostrarAviso) 'el panel lo escondió sin que dijeran que no'
+        Assert-Que ($v.RevisarVersion($mia, $hoy.AddDays(7.1))) 'no lo recordó a la semana'
+        Suspend-AvisoVersion; Assert-Que (-not (Get-PanelIDS).MostrarAviso -and (Get-PanelIDS).Disponible -eq '99.0.0' -and $null -eq $v.RevisarVersion($mia, $hoy.AddDays(6.9))) 'no respetó «Ahora no»'
+        [IO.File]::WriteAllText($r.AvisoVersion, "99.0.0|$($hoy.AddDays(-7.1).ToString('yyyy-MM-dd HH:mm:ss'))|pospuesto"); Assert-Que ((Get-PanelIDS).MostrarAviso -and $v.RevisarVersion($mia, $hoy)) 'no volvió a la semana'
+        Suspend-AvisoVersion; New-Publicada '99.0.1'; [void](Find-ActualizacionIDS); Assert-Que ((Get-PanelIDS).MostrarAviso -and $v.RevisarVersion($mia, $hoy) -like '*99.0.1*') 'calló una versión distinta'
+        [IO.File]::WriteAllText($r.AvisoVersion, 'basura'); Assert-Que ((Get-PanelIDS).MostrarAviso -and $v.RevisarVersion($mia, $hoy)) 'archivo dañado'
+        Remove-Item $r.AvisoVersion; Assert-Que ($null -eq $v.RevisarVersion([Version]'99.0.1.0', $hoy)) 'avisó ya instalada'
+        Assert-Que ((Get-PanelIDS).MostrarAviso) 'antes de apagarlo'; Set-AvisaVersion $false; Assert-Que ($null -eq $v.RevisarVersion($mia, $hoy) -and -not (Get-PanelIDS).MostrarAviso) 'avisó apagado'
+    }
+    Prueba 'no instala nada que no haya firmado Beiton, aunque esté en GitHub' {
+        Install-Prueba; $json = "$script:Origen/latest/download/actualizar.json"; $firma = "$script:Origen/latest/download/actualizar.firma"; $exe = "$script:Origen/download/v99.0.0/Beiton-IDS-Instalar.exe"
+        $texto = { param($t) [Text.Encoding]::UTF8.GetBytes($t) }
+        New-Publicada '99.0.0'; $script:F.Internet[$exe] = & $texto 'instalador malo!'; Assert-Falla { Receive-ActualizacionIDS } 'no es el que firmó'      # mismo tamaño
+        New-Publicada '99.0.0'; $script:F.Internet[$exe] = & $texto ('x' * 500); Assert-Falla { Receive-ActualizacionIDS } 'más grande'
+        New-Publicada '99.0.0'; $script:F.Internet[$json] = & $texto ([Text.Encoding]::UTF8.GetString($script:F.Internet[$json]).Replace('99.0.0', '99.0.1')); Assert-Falla { Receive-ActualizacionIDS } 'firma de Beiton'
+        foreach ($mala in 'basura', 'QUJD', ' ') { New-Publicada '99.0.0'; $script:F.Internet[$firma] = & $texto $mala; Assert-Falla { Receive-ActualizacionIDS } 'firma de Beiton' }
+        # Otra llave, bien hecha pero que no es la de Beiton.
+        New-Publicada '99.0.0'; $buena = $script:LlavePublica; $otra = Join-Path $temporal 'otra'; . (Join-Path $raiz 'instalador\firmar.ps1')
+        $script:LlavePublica = New-LlaveIDS $otra; Assert-Falla { Receive-ActualizacionIDS } 'firma de Beiton'
+        Assert-Falla { New-FichaIDS (Join-Path $temporal 'sube\x.exe') '99.0.0' $script:LlavePrueba $script:LlavePublica (Join-Path $temporal 'sube\novedades.json') } 'no es la pareja'; Assert-Falla { New-FichaIDS (Join-Path $temporal 'sube\x.exe') '97.0.0' $script:LlavePrueba $script:LlavePublica (Join-Path $temporal 'sube\novedades.json') } 'Faltan las mejoras'; Assert-Falla { New-LlaveIDS $otra } 'Ya existe'
+        $script:LlavePublica = ''; Assert-Falla { Receive-ActualizacionIDS } 'no trae la llave'; $script:LlavePublica = $buena
+        # Firmada, pero con una ruta metida en la versión.
+        New-Publicada '99.0.0'; New-Publicada '9/../../x' -ErrorAction SilentlyContinue; Assert-Falla { Receive-ActualizacionIDS } 'mal hecha'
+        $script:F.Internet = @{}; Assert-Falla { Receive-ActualizacionIDS } 'No se pudo bajar'; Assert-Que ((Get-PanelIDS).FallaActualizar -like '*GitHub*') 'no lo dice'
+        Assert-Que (-not @(Get-ChildItem (Get-Rutas).Descargas -Filter *.exe).Count) 'dejó algo malo'
+    }
+    Prueba 'apagar el aviso quita la tarea, y actualizar a mano no la vuelve a encender' {
+        Install-Prueba; Set-ConfiguracionIDS $listaBuena $false 60 5 '' 24 $false -AvisaVersion $false
+        Assert-Que (-not $script:F.Buscador -and -not (Get-PanelIDS).AvisaVersion) 'no la quitó'
+        Update-IDS (Join-Path $temporal 'paquete'); Set-ConfiguracionIDS $listaBuena $false 60 5 '' 24 $false; Assert-Que (-not $script:F.Buscador) 'se encendió sola'
+        Set-ConfiguracionIDS $listaBuena $false 60 5 '' 24 $false -AvisaVersion $true; Assert-Que ($script:F.Buscador -and (Get-PanelIDS).AvisaVersion) 'no se encendió'
+        $script:F.Falla['Set-SisBuscador'] = $true; Update-IDS (Join-Path $temporal 'paquete'); $script:F.Falla.Clear(); Assert-Que ((Get-PanelIDS).FallaActualizar -like '*programar*') 'no lo dijo'
+        Update-IDS (Join-Path $temporal 'paquete'); Assert-Que ($script:F.Buscador -and -not (Get-PanelIDS).FallaActualizar -and (Read-Estado).versionIDS -eq $script:VersionIDS) 'no la puso'; Uninstall-IDS; Assert-Que (-not $script:F.Buscador) 'quedó la tarea'
+    }
     Prueba 'consejos: dice lo que falta y calla lo que está bien' {
         Install-Prueba; Assert-Que ((Get-ConsejosIDS).Consejos.Count -eq 4) 'recién instalado'
         Set-ConfiguracionIDS $listaBuena $true 60 5 '' 24 $false; $script:F.Seguridad = [pscustomobject]@{ EscritorioRemoto = $true; ExigeNLA = $true; Smb1 = $null; AdministradorActivo = $false }
@@ -634,10 +700,12 @@ try {
         [IO.File]::WriteAllText($marca, '2026-12-24 10:00:10'); [void]$v.Revisar(); Assert-Que ($v.Nuevos -eq 1) 'marcados'
         $v = New-Object Vigia $temporal; Assert-Que ($v.Revisar() -eq 'Hay 1 bloqueo que no has visto.') 'al volver a entrar'
     }
-    Prueba 'Windows entiende las dos tareas (se revisan, no se registran)' {
+    Prueba 'Windows entiende las tres tareas (se revisan, no se registran)' {
         $s = New-Object -ComObject Schedule.Service; $s.Connect(); $t = $s.NewTask(0)
         $h = [DateTime]'2026-12-24T15:00:00Z'; $t.XmlText = Get-XmlRelevo 'C:\A & B\x.exe' $h.ToUniversalTime()
         Assert-Que ($t.Actions.Item(1).Arguments -eq 'soltar' -and $t.Triggers.Item(1).StartBoundary -eq '2026-12-24T15:00:05Z' -and $t.Triggers.Item(1).Repetition.Interval -eq 'PT5M' -and $t.Triggers.Item(2).Type -eq 8 -and $t.Settings.StartWhenAvailable -and $t.Principal.UserId -match 'S-1-5-18|SYSTEM') 'la que suelta'
+        $t = $s.NewTask(0); $t.XmlText = Get-XmlBuscador 'C:\Program Files\A & B\buscar-actualizaciones.ps1'
+        Assert-Que ($t.Actions.Item(1).Arguments -like '*-File "C:\Program Files\A & B\buscar-actualizaciones.ps1"' -and (Test-Path $t.Actions.Item(1).Path) -and $t.Triggers.Item(1).Type -eq 2 -and $t.Triggers.Item(1).RandomDelay -eq 'PT4H' -and $t.Principal.UserId -match 'S-1-5-18|SYSTEM' -and $t.Settings.StartWhenAvailable) 'la que busca versiones'
         $t = $s.NewTask(0); $t.XmlText = Get-XmlIcono 'C:\Program Files\A & B\Beiton-IDS.exe'
         Assert-Que ($t.Actions.Item(1).Path -eq 'C:\Program Files\A & B\Beiton-IDS.exe' -and $t.Actions.Item(1).Arguments -eq 'icono') 'acción'
         Assert-Que ($t.Principal.GroupId -and $t.Principal.RunLevel -eq 1 -and $t.Triggers.Item(1).Type -eq 9 -and $t.Settings.ExecutionTimeLimit -eq 'PT0S' -and $t.Settings.MultipleInstances -eq 0) 'ajustes'
@@ -667,6 +735,9 @@ Invoke-CicloFalso
 $registro
 '@ + "``n")
 "@, (New-Object Text.UTF8Encoding $true))
+        New-Publicada '99.0.0'
+        $red = foreach ($u in $script:F.Internet.Keys) { "`$script:F.Internet['$u'] = [Convert]::FromBase64String('$([Convert]::ToBase64String($script:F.Internet[$u]))')" }
+        [IO.File]::AppendAllText($prueba, "`n`$script:LlavePublica = '$script:LlavePublica'`n" + ($red -join "`n"))
         $exe = Join-Path $temporal 'panel.exe'; New-PanelIDS -Salida $exe -Paquete $e.Paquete -Version '0.0.1' -ScriptPrueba $prueba
         $fotos = Join-Path $temporal 'fotos'; [void](New-Item -ItemType Directory $fotos)
         $inicio = New-Object Diagnostics.ProcessStartInfo $exe, "`"$fotos`""; $inicio.UseShellExecute = $false
@@ -681,6 +752,7 @@ $registro
 
 } finally {
     if (Test-Path -LiteralPath $temporal) { Remove-Item -LiteralPath $temporal -Recurse -Force }
+    if ($script:LlavePrueba -and (Test-Path -LiteralPath $script:LlavePrueba)) { Remove-Item -LiteralPath $script:LlavePrueba -Force }
 }
 
 Write-Host "$Parte`: $script:Bien bien, $($script:Mal.Count) mal"

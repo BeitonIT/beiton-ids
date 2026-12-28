@@ -1,8 +1,8 @@
 # Beiton IDS
 
-[![Descargar para Windows](docs/descargar.svg)](https://github.com/BeitonIT/beiton-ids/releases/download/v0.6.0/Beiton-IDS-Instalar-0.6.0.exe)
+[![Descargar para Windows](docs/descargar.svg)](https://github.com/BeitonIT/beiton-ids/releases/latest/download/Beiton-IDS-Instalar.exe)
 
-Versión 0.6.0 beta · 15 MB · un solo archivo, se instala con doble clic. El botón verde «Code» de GitHub baja el código, no el instalador.
+Fase beta · 15 MB · un solo archivo, se instala con doble clic. El botón verde «Code» de GitHub baja el código, no el instalador.
 
 > **Fase beta: puede contener errores.** Todavía no se ha comprobado en un servidor real. Pruébalo primero en un equipo que no sea crítico y al que
 > puedas entrar de otra forma.
@@ -16,11 +16,12 @@ el propio equipo y usa [IPBan](https://github.com/DigitalRuby/IPBan) como motor.
 - Bloquea después de los intentos que elijas, y más tiempo a quien insiste.
 - Nunca bloquea tus redes seguras. Si activas el bloqueo y nadie confirma en 10 minutos, se quita solo.
 - Muestra bloqueos, avisos y registro, y da sugerencias para proteger el equipo.
+- Avisa cuando hay una actualización y qué mejora. Tú decides si la instalas.
 - No abre puertos ni manda datos.
 
 ## Cómo se instala
 
-1. [Descarga el instalador](https://github.com/BeitonIT/beiton-ids/releases/download/v0.6.0/Beiton-IDS-Instalar-0.6.0.exe) y ábrelo con doble clic. Todavía no va firmado, así que Windows avisa que el editor es desconocido:
+1. [Descarga el instalador](https://github.com/BeitonIT/beiton-ids/releases/latest/download/Beiton-IDS-Instalar.exe) y ábrelo con doble clic. Todavía no va firmado, así que Windows avisa que el editor es desconocido:
    presiona **Más información** y luego **Ejecutar de todas formas**.
 2. Escribe las redes desde donde administras el equipo.
 3. Empieza en observación, sin bloquear a nadie. Cuando estés listo, activa el bloqueo en Ajustes.
@@ -60,8 +61,13 @@ es una **imitación** de IPBan: comprueban este paquete, no IPBan ni las llamada
 
 ### Armar el instalador
 
-Usa el compilador que ya trae Windows (.NET Framework 4). La versión está en `paquete/nucleo.ps1`.
+Usa el compilador que ya trae Windows (.NET Framework 4). La versión está en `paquete/nucleo.ps1`. La llave se hace una vez con `llave.ps1`; quien
+haga su propia versión necesita la suya y cambiar la dirección de donde se actualiza.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File armar.ps1 -Zip <ruta>\IPBan-Windows-x64_4_1_0.zip
+powershell -NoProfile -ExecutionPolicy Bypass -File armar.ps1 -Zip <ruta>\IPBan-Windows-x64_4_1_0.zip -Llave <ruta>\beiton-ids.llave
 ```
+
+Deja tres archivos en `Despliegue\v<versión>`: `Beiton-IDS-Instalar.exe`, `actualizar.json` y `actualizar.firma`. Los tres se suben a la versión
+`v<versión>` de GitHub, marcada como la última. Los equipos instalados avisan en menos de un día,
+con las mejoras escritas en `paquete/novedades.json`.
