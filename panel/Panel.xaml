@@ -108,6 +108,10 @@
             <RadioButton x:Name="primerFallo" GroupName="insiste" Style="{StaticResource Opcion}" Margin="0,8,0,0"><StackPanel><TextBlock Text="Al primer fallo" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Nota}" Text="Más duro: un solo error después del primer bloqueo."/></StackPanel></RadioButton>
           </StackPanel>
         </StackPanel></Border>
+        <Border Style="{StaticResource Caja}" Margin="0,14,0,0"><DockPanel>
+          <Button x:Name="buscarVersion" DockPanel.Dock="Right" Style="{StaticResource Secundario}" Content="Buscar ahora" Margin="16,0,0,0" VerticalAlignment="Center"/>
+          <CheckBox x:Name="actualizaSolo" Style="{StaticResource Casilla}"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="Actualizar automáticamente"/><TextBlock Style="{StaticResource Nota}" Margin="0,2,0,0" Text="Cada madrugada busca en GitHub una versión nueva, comprueba la firma de Beiton y la instala. No cambia bloqueos, ajustes ni redes seguras. Necesita que el panel esté cerrado."/><TextBlock x:Name="textoVersion" Style="{StaticResource Nota}" Foreground="{StaticResource Texto}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/></StackPanel></CheckBox>
+        </DockPanel></Border>
         <Border x:Name="cajaDireccion" Style="{StaticResource Caja}" Margin="0,14,0,0" Visibility="Collapsed"><StackPanel><TextBlock Style="{StaticResource Subtitulo}" Text="¿Desde qué dirección estás conectado?"/><TextBlock Style="{StaticResource Nota}" Margin="0,3,0,10" Text="Windows no lo dijo. Escríbela para no dejarte fuera; también se necesita para guardar las redes seguras."/><TextBox x:Name="miDireccion" Width="260" HorizontalAlignment="Left" AutomationProperties.Name="Tu dirección"/></StackPanel></Border>
       </StackPanel></ScrollViewer>
 

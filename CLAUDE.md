@@ -23,6 +23,12 @@ En ejemplos, solo direcciones de documentación (`192.0.2.0/24`, `198.51.100.0/2
 - Al empezar a bloquear, primero se crea la tarea que lo quita si nadie confirma en 10 minutos. Sin ella no se bloquea.
 - Quitar bloqueos y desinstalar no usan la red, siguen aunque un paso falle y **nunca dicen que terminaron si quedó algo**.
 - Ninguna espera sin tope.
+- **La única conexión a internet es `Save-SisDescarga`**, y solo a las versiones de este repo. Nada bajado se abre sin comprobar antes la firma, el tamaño y el
+  SHA-256, y nunca se regresa a una versión anterior.
+- **La llave que firma nunca va al repo, a GitHub ni a un mensaje.** Quien la tenga puede instalar lo que quiera en todos los equipos. Si se pierde, los equipos
+  instalados ya no aceptan versiones: hay que actualizarlos a mano. No se cambia `$script:LlavePublica` sin el sí del usuario.
+- Los nombres `Beiton-IDS-Instalar.exe`, `actualizar.json` y `actualizar.firma`, y la etiqueta `v<versión>`, no cambian: los buscan los equipos ya instalados.
+- Publicar una versión la instala en todos los equipos esa madrugada: solo con el sí del usuario.
 - La versión de IPBan es fija, con tamaño y SHA-256 en `paquete/ipban.json`. Al cambiarla, se repite la revisión de `docs/`.
 
 ## Código
@@ -37,7 +43,7 @@ En ejemplos, solo direcciones de documentación (`192.0.2.0/24`, `198.51.100.0/2
 - Colores, tamaños y controles van en `diseno/Estilos.xaml`. Ver las capturas con `BEITONIDS_CAPTURAS`.
 - `motor\ipban.config` solo se cambia con el servicio detenido (por qué, en `docs/`). El original se guarda en `ipban-fabrica.config` y siempre se parte de él.
 - Página Sugerencias: los consejos solo leen, y el buzón abre el correo de la persona. **El panel nunca manda nada solo.**
-- Actualizar nunca cambia los bloqueos, los ajustes ni las redes seguras. El servicio solo se reinicia si faltan las reglas propias (`MarcaReglas`).
+- Actualizar nunca cambia los bloqueos, los ajustes ni las redes seguras, ni vuelve a encender la actualización automática si alguien la apagó. El servicio solo se reinicia si faltan las reglas propias (`MarcaReglas`).
 - Reglas propias (`$script:ReglasPropias`): solo con un registro real o la documentación del fabricante a la vista, ancladas, con `ipaddress_exact` y `MaxFileSize` en 0. Todo
   lo que escribe un atacante puede intentar pasar por la dirección de otro: cada regla lleva pruebas de eso.
 - `instalador/Instalador.cs` solo muestra y corre los scripts; no decide nada. El compilador de Windows entiende hasta C# 5.

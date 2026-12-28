@@ -4,7 +4,7 @@ function New-Falso {
         Admin = $true; Compilacion = 20348; Es64 = $true
         Perfiles = @('Domain', 'Private', 'Public' | ForEach-Object { [pscustomobject]@{ Nombre = $_; Activo = $true; PermiteReglasLocales = $true } })
         Reglas = New-Object Collections.ArrayList; SiguienteId = 1
-        Servicios = @{}; Programas = @{}; Acceso = $null; Icono = $null; IconoAbierto = $false; Legibles = @(); Auditoria = 1; Kerberos = 1; Controlador = $false; Salida = $null; Relevo = $null; CarpetasProtegidas = @()
+        Servicios = @{}; Programas = @{}; Acceso = $null; Icono = $null; IconoAbierto = $false; Legibles = @(); Auditoria = 1; Kerberos = 1; Controlador = $false; Salida = $null; Relevo = $null; Actualizador = $null; Internet = @{}; Instalado = $null; CarpetasProtegidas = @()
         Propias = @('192.168.1.10', '2001:db8:10:20::5')
         Sesion = [pscustomobject]@{ Tipo = 'Remota'; Direccion = '198.51.100.7' }
         Seguridad = [pscustomobject]@{ EscritorioRemoto = $true; ExigeNLA = $false; Smb1 = $true; AdministradorActivo = $true }
@@ -58,6 +58,17 @@ function Test-SisReglaSalida([string]$Nombre) { [bool]$script:F.Salida }
 function Remove-SisReglaSalida([string]$Nombre) { Invoke-Falso 'Remove-SisReglaSalida'; $script:F.Salida = $null }
 function Set-SisRelevo([string]$Nombre, [string]$Xml) { Invoke-Falso 'Set-SisRelevo'; $script:F.Relevo = $Xml }
 function Remove-SisRelevo([string]$Nombre) { Invoke-Falso 'Remove-SisRelevo'; $script:F.Relevo = $null }
+function Test-SisActualizador([string]$Nombre) { [bool]$script:F.Actualizador }
+function Set-SisActualizador([string]$Nombre, [string]$Xml) { Invoke-Falso 'Set-SisActualizador'; $script:F.Actualizador = $Xml }
+function Remove-SisActualizador([string]$Nombre) { Invoke-Falso 'Remove-SisActualizador'; $script:F.Actualizador = $null }
+function Save-SisDescarga([string]$Url, [string]$Archivo, [long]$Tope, [int]$Segundos) {
+    Invoke-Falso 'Save-SisDescarga'
+    $datos = $script:F.Internet[$Url]
+    if (-not $datos) { throw "No se pudo bajar de GitHub: no está $Url" }
+    if ($datos.Length -gt $Tope) { throw 'No se pudo bajar de GitHub: el archivo es más grande de lo que debe.' }
+    [IO.File]::WriteAllBytes($Archivo, $datos)
+}
+function Invoke-SisInstalador([string]$Archivo, [int]$Minutos) { Invoke-Falso 'Invoke-SisInstalador'; $script:F.Instalado = [IO.File]::ReadAllText($Archivo) }
 function Grant-SisLectura([string]$Archivo) { Invoke-Falso 'Grant-SisLectura'; $script:F.Legibles += $Archivo }
 function Set-SisIcono([string]$Nombre, [string]$Xml) { Invoke-Falso 'Set-SisIcono'; $script:F.Icono = $Xml }
 function Start-SisIcono([string]$Nombre) { Invoke-Falso 'Start-SisIcono'; if (-not $script:F.Icono) { throw 'no existe la tarea' }; $script:F.IconoAbierto = $true }

@@ -188,11 +188,67 @@ function Remove-SisRelevo([string]$Nombre) {
     if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
 }
 
+function Test-SisActualizador([string]$Nombre) { [bool](Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) }
+
+function Set-SisActualizador([string]$Nombre, [string]$Xml) { [void](Register-ScheduledTask -TaskName $Nombre -Xml $Xml -Force -ErrorAction Stop) }
+
+function Remove-SisActualizador([string]$Nombre) {
+    if (Get-ScheduledTask -TaskName $Nombre -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Nombre -TaskPath '\' -Confirm:$false -ErrorAction Stop }
+}
+
+function Save-SisDescarga([string]$Url, [string]$Archivo, [long]$Tope, [int]$Segundos) {
+    # La única conexión a internet de todo el paquete. Solo baja: no manda nada del equipo.
+    $limite = [DateTime]::UtcNow.AddSeconds($Segundos)
+    # En Windows Server 2016, .NET no siempre ofrece TLS 1.2 por su cuenta.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $respuesta = $null
+    try {
+        $peticion = [Net.WebRequest]::Create($Url)
+        $peticion.UserAgent = 'Beiton-IDS'; $peticion.Timeout = 30000; $peticion.ReadWriteTimeout = 30000
+        $respuesta = $peticion.GetResponse()
+        if ($respuesta.ResponseUri.Scheme -ne 'https') { throw 'la conexión no es segura.' }
+        $entra = $respuesta.GetResponseStream()
+        $sale = [IO.File]::Create($Archivo)
+        try {
+            $parte = New-Object byte[] 65536; $van = 0
+            while (($n = $entra.Read($parte, 0, $parte.Length)) -gt 0) {
+                $van += $n
+                if ($van -gt $Tope) { throw 'el archivo es más grande de lo que debe.' }
+                if ([DateTime]::UtcNow -gt $limite) { throw "no terminó en $Segundos segundos." }
+                $sale.Write($parte, 0, $n)
+            }
+        } finally { $sale.Dispose() }
+    } catch {
+        $motivo = $_.Exception.GetBaseException().Message
+        if (Test-Path -LiteralPath $Archivo) { Remove-Item -LiteralPath $Archivo -Force -ErrorAction SilentlyContinue }
+        throw "No se pudo bajar de GitHub: $motivo"
+    } finally { if ($respuesta) { $respuesta.Dispose() } }
+}
+
+function Invoke-SisInstalador([string]$Archivo, [int]$Minutos) {
+    # Sin ventana. Contesta con texto y con 0 si terminó bien; por dentro tiene su propio tope, más corto.
+    $inicio = New-Object Diagnostics.ProcessStartInfo $Archivo, '/callado'
+    $inicio.UseShellExecute = $false; $inicio.RedirectStandardOutput = $true; $inicio.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
+    $inicio.WorkingDirectory = Split-Path $Archivo
+    $p = [Diagnostics.Process]::Start($inicio)
+    try {
+        $dicho = $p.StandardOutput.ReadToEndAsync()
+        if (-not $p.WaitForExit($Minutos * 60000)) { throw "El instalador no terminó en $Minutos minutos." }
+        if ($p.ExitCode -ne 0) { throw "No se actualizó. $(if ($dicho.Wait(10000)) { $dicho.Result.Trim() })" }
+    } finally { $p.Dispose() }
+}
+
 function Start-SisIcono([string]$Nombre) {
     # En la sesión de quien instala (4 = la que se indica). A los demás les sale al entrar.
     $tareas = New-Object -ComObject Schedule.Service
     $tareas.Connect()
-    [void]$tareas.GetFolder('\').GetTask($Nombre).RunEx($null, 4, (Get-Process -Id $PID).SessionId, $null)
+    $tarea = $tareas.GetFolder('\').GetTask($Nombre)
+    $sesion = (Get-Process -Id $PID).SessionId
+    if ($sesion) { [void]$tarea.RunEx($null, 4, $sesion, $null); return }
+    # Al actualizar solo no hay sesión propia: en las que tienen escritorio. En la de quien no administra, Windows no lo deja.
+    foreach ($s in @(Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty SessionId -Unique)) {
+        try { [void]$tarea.RunEx($null, 4, $s, $null) } catch { Write-Verbose $_.Exception.Message }
+    }
 }
 
 function Stop-SisIcono([string]$Programa) {
